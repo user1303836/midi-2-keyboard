@@ -204,8 +204,10 @@ on by itself when it is there again.
 
 Keys and mouse input normally reach other programs the way Windows offers programs for that
 (`SendInput`). They can also go through MIDI 2 Keyboard's own driver: a virtual HID keyboard and
-mouse that Windows lists among its devices, so what the app sends arrives as input from a
-keyboard and a mouse, like ones that are plugged in.
+mouse that Windows lists among its devices. Keyboard keys and the mouse (buttons, wheel and
+movement) then arrive as input from a keyboard and a mouse, like ones that are plugged in. Media
+keys (volume, play and pause, browser and launch keys) Windows passes on itself, the way it does
+for the media keys of any keyboard.
 
 To install it, open Settings → *How keys are sent* and click *Install driver* under *Through the
 MIDI 2 Keyboard driver*. Windows asks for permission (and, the first time, may ask whether to
@@ -235,7 +237,8 @@ again.
 
 Nothing stays pressed because of the driver: while anything is held through it, the app checks
 in with it twice a second, and when the app stops doing so (it crashed, or was ended), the
-driver lets go of every key and button by itself within two seconds.
+driver lets go of every key and button by itself within two seconds (1.5 to 2 seconds after the
+app is gone).
 
 Once installed, the driver's keyboard and mouse are open to every program that runs under your
 account, not only to MIDI 2 Keyboard: any of them can send keys and mouse input through it, and

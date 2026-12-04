@@ -217,8 +217,8 @@ function DriverCard({ mode, onSelect }: { mode: WindowsKeyMode; onSelect: (value
           </span>
         }
       >
-        Keys and mouse input arrive from a HID keyboard and mouse that Windows lists as devices, like ones that are
-        plugged in.
+        Keyboard keys and mouse input arrive from a HID keyboard and mouse that Windows lists as devices, like ones
+        that are plugged in. Media keys Windows passes on itself, as it does for any keyboard's media keys.
       </ModeRow>
 
       <ul className="mt-1 ml-[34px] flex flex-col gap-1 pr-3 text-sm leading-snug text-fg-muted">
