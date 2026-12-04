@@ -786,12 +786,16 @@ impl DriverInjector {
             let mut link = lock(&self.shared.link);
             link.stopping = true;
             if let Some(mut device) = link.device.take() {
-                // Whatever the driver has seen down, also what this side does not know of.
-                let released = device.command(&[COMMAND_RELEASE]).is_ok();
-                drop(device);
-                if !released {
-                    link.release_by_sendinput();
+                // Only when something is still down through this injector (normally the engine
+                // has released everything first): the driver then lets go of all it has down,
+                // and an empty report also lifts a key that a real keyboard holds too.
+                if !link.keys.is_empty() || link.buttons != 0 {
+                    let released = device.command(&[COMMAND_RELEASE]).is_ok();
+                    if !released {
+                        link.release_by_sendinput();
+                    }
                 }
+                drop(device);
                 link.keys.clear();
                 link.buttons = 0;
             }
