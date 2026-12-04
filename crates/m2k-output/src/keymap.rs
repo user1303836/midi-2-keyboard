@@ -1,8 +1,8 @@
-//! Per-platform code tables for every [`Key`].
+//! Per-platform code tables for every [`Key`], and its USB HID usage.
 //!
-//! All three tables are compiled on every platform (the matches are exhaustive), so adding a
-//! `Key` variant fails to build until it has been placed in each of them. `None` means the key
-//! cannot be expressed on that platform; the backends report it through `supports()` and
+//! All tables are compiled on every platform (the matches are exhaustive), so adding a `Key`
+//! variant fails to build until it has been placed in each of them. `None` means the key cannot
+//! be expressed on that platform; the backends report it through `supports()` and
 //! `OutputError::Unsupported`.
 //!
 //! Sources: USB HID usage tables, Chromium's `dom_code_data.inc` (USB / evdev / Windows scan code
@@ -321,6 +321,214 @@ pub(crate) fn windows(key: Key) -> Option<WinKey> {
         Key::Lang1 => wl(KANA, 0x72),
         Key::Lang2 => wl(HANJA, 0x71),
         Key::Help => wx(HELP, 0x3B),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// USB HID
+// ---------------------------------------------------------------------------------------------
+
+/// A key as a USB HID usage: what a (virtual) HID keyboard reports for it.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HidUsage {
+    /// Keyboard/Keypad page (0x07). The eight modifiers are 0xE0..=0xE7, in the order of the
+    /// modifier byte of a keyboard report (left Ctrl, Shift, Alt, GUI, then the right ones).
+    Keyboard(u8),
+    /// Consumer page (0x0C): volume, media, brightness, eject, browser and launch keys.
+    Consumer(u16),
+    /// Generic Desktop page (0x01), the system controls: 0x81 System Power Down, 0x82 System
+    /// Sleep, 0x83 System Wake Up.
+    System(u8),
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl HidUsage {
+    /// The bit of a keyboard report's modifier byte, for the eight modifier keys.
+    pub fn modifier_bit(self) -> Option<u8> {
+        match self {
+            HidUsage::Keyboard(usage @ 0xE0..=0xE7) => Some(1 << (usage - 0xE0)),
+            _ => None,
+        }
+    }
+}
+
+/// The HID usage of `key`. Every key has one; whether the receiving system does something with
+/// it is another matter (Windows has no keypad "=", see `windows`).
+///
+/// Volume and media keys use the consumer page, as real keyboards do (the keyboard page's own
+/// Mute / Volume usages 0x7F..0x81 are ignored by Windows). Power, Sleep and Wake Up are the
+/// system controls, not the keyboard page's Power (0x66).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn hid(key: Key) -> HidUsage {
+    use HidUsage::{Consumer, Keyboard, System};
+    match key {
+        // ----- Writing system -----
+        Key::KeyA => Keyboard(0x04),
+        Key::KeyB => Keyboard(0x05),
+        Key::KeyC => Keyboard(0x06),
+        Key::KeyD => Keyboard(0x07),
+        Key::KeyE => Keyboard(0x08),
+        Key::KeyF => Keyboard(0x09),
+        Key::KeyG => Keyboard(0x0A),
+        Key::KeyH => Keyboard(0x0B),
+        Key::KeyI => Keyboard(0x0C),
+        Key::KeyJ => Keyboard(0x0D),
+        Key::KeyK => Keyboard(0x0E),
+        Key::KeyL => Keyboard(0x0F),
+        Key::KeyM => Keyboard(0x10),
+        Key::KeyN => Keyboard(0x11),
+        Key::KeyO => Keyboard(0x12),
+        Key::KeyP => Keyboard(0x13),
+        Key::KeyQ => Keyboard(0x14),
+        Key::KeyR => Keyboard(0x15),
+        Key::KeyS => Keyboard(0x16),
+        Key::KeyT => Keyboard(0x17),
+        Key::KeyU => Keyboard(0x18),
+        Key::KeyV => Keyboard(0x19),
+        Key::KeyW => Keyboard(0x1A),
+        Key::KeyX => Keyboard(0x1B),
+        Key::KeyY => Keyboard(0x1C),
+        Key::KeyZ => Keyboard(0x1D),
+        Key::Digit1 => Keyboard(0x1E),
+        Key::Digit2 => Keyboard(0x1F),
+        Key::Digit3 => Keyboard(0x20),
+        Key::Digit4 => Keyboard(0x21),
+        Key::Digit5 => Keyboard(0x22),
+        Key::Digit6 => Keyboard(0x23),
+        Key::Digit7 => Keyboard(0x24),
+        Key::Digit8 => Keyboard(0x25),
+        Key::Digit9 => Keyboard(0x26),
+        Key::Digit0 => Keyboard(0x27),
+        Key::Minus => Keyboard(0x2D),
+        Key::Equal => Keyboard(0x2E),
+        Key::BracketLeft => Keyboard(0x2F),
+        Key::BracketRight => Keyboard(0x30),
+        Key::Backslash => Keyboard(0x31),
+        Key::Semicolon => Keyboard(0x33),
+        Key::Quote => Keyboard(0x34),
+        Key::Backquote => Keyboard(0x35),
+        Key::Comma => Keyboard(0x36),
+        Key::Period => Keyboard(0x37),
+        Key::Slash => Keyboard(0x38),
+        Key::IntlBackslash => Keyboard(0x64), // Keyboard Non-US \ and |
+        Key::IntlRo => Keyboard(0x87),        // International1
+        Key::IntlYen => Keyboard(0x89),       // International3
+
+        // ----- Functional -----
+        Key::Enter => Keyboard(0x28),
+        Key::Escape => Keyboard(0x29),
+        Key::Backspace => Keyboard(0x2A),
+        Key::Tab => Keyboard(0x2B),
+        Key::Space => Keyboard(0x2C),
+        Key::CapsLock => Keyboard(0x39),
+        Key::ContextMenu => Keyboard(0x65), // Keyboard Application
+        Key::ControlLeft => Keyboard(0xE0),
+        Key::ShiftLeft => Keyboard(0xE1),
+        Key::AltLeft => Keyboard(0xE2),
+        Key::MetaLeft => Keyboard(0xE3),
+        Key::ControlRight => Keyboard(0xE4),
+        Key::ShiftRight => Keyboard(0xE5),
+        Key::AltRight => Keyboard(0xE6),
+        Key::MetaRight => Keyboard(0xE7),
+
+        // ----- Navigation / editing -----
+        Key::PrintScreen => Keyboard(0x46),
+        Key::ScrollLock => Keyboard(0x47),
+        Key::Pause => Keyboard(0x48),
+        Key::Insert => Keyboard(0x49),
+        Key::Home => Keyboard(0x4A),
+        Key::PageUp => Keyboard(0x4B),
+        Key::Delete => Keyboard(0x4C),
+        Key::End => Keyboard(0x4D),
+        Key::PageDown => Keyboard(0x4E),
+        Key::ArrowRight => Keyboard(0x4F),
+        Key::ArrowLeft => Keyboard(0x50),
+        Key::ArrowDown => Keyboard(0x51),
+        Key::ArrowUp => Keyboard(0x52),
+
+        // ----- Function row -----
+        Key::F1 => Keyboard(0x3A),
+        Key::F2 => Keyboard(0x3B),
+        Key::F3 => Keyboard(0x3C),
+        Key::F4 => Keyboard(0x3D),
+        Key::F5 => Keyboard(0x3E),
+        Key::F6 => Keyboard(0x3F),
+        Key::F7 => Keyboard(0x40),
+        Key::F8 => Keyboard(0x41),
+        Key::F9 => Keyboard(0x42),
+        Key::F10 => Keyboard(0x43),
+        Key::F11 => Keyboard(0x44),
+        Key::F12 => Keyboard(0x45),
+        Key::F13 => Keyboard(0x68),
+        Key::F14 => Keyboard(0x69),
+        Key::F15 => Keyboard(0x6A),
+        Key::F16 => Keyboard(0x6B),
+        Key::F17 => Keyboard(0x6C),
+        Key::F18 => Keyboard(0x6D),
+        Key::F19 => Keyboard(0x6E),
+        Key::F20 => Keyboard(0x6F),
+        Key::F21 => Keyboard(0x70),
+        Key::F22 => Keyboard(0x71),
+        Key::F23 => Keyboard(0x72),
+        Key::F24 => Keyboard(0x73),
+
+        // ----- Numpad -----
+        Key::NumLock => Keyboard(0x53),
+        Key::NumpadDivide => Keyboard(0x54),
+        Key::NumpadMultiply => Keyboard(0x55),
+        Key::NumpadSubtract => Keyboard(0x56),
+        Key::NumpadAdd => Keyboard(0x57),
+        Key::NumpadEnter => Keyboard(0x58),
+        Key::Numpad1 => Keyboard(0x59),
+        Key::Numpad2 => Keyboard(0x5A),
+        Key::Numpad3 => Keyboard(0x5B),
+        Key::Numpad4 => Keyboard(0x5C),
+        Key::Numpad5 => Keyboard(0x5D),
+        Key::Numpad6 => Keyboard(0x5E),
+        Key::Numpad7 => Keyboard(0x5F),
+        Key::Numpad8 => Keyboard(0x60),
+        Key::Numpad9 => Keyboard(0x61),
+        Key::Numpad0 => Keyboard(0x62),
+        Key::NumpadDecimal => Keyboard(0x63),
+        Key::NumpadEqual => Keyboard(0x67),
+        Key::NumpadComma => Keyboard(0x85),
+
+        // ----- Media / system -----
+        Key::AudioVolumeUp => Consumer(0x00E9),
+        Key::AudioVolumeDown => Consumer(0x00EA),
+        Key::AudioVolumeMute => Consumer(0x00E2),
+        Key::MediaPlayPause => Consumer(0x00CD),
+        Key::MediaStop => Consumer(0x00B7),
+        Key::MediaTrackNext => Consumer(0x00B5),
+        Key::MediaTrackPrevious => Consumer(0x00B6),
+        Key::MediaFastForward => Consumer(0x00B3),
+        Key::MediaRewind => Consumer(0x00B4),
+        Key::MediaSelect => Consumer(0x0183), // AL Consumer Control Configuration
+        Key::Eject => Consumer(0x00B8),
+        Key::BrightnessUp => Consumer(0x006F),
+        Key::BrightnessDown => Consumer(0x0070),
+        Key::BrowserSearch => Consumer(0x0221),
+        Key::BrowserHome => Consumer(0x0223),
+        Key::BrowserBack => Consumer(0x0224),
+        Key::BrowserForward => Consumer(0x0225),
+        Key::BrowserStop => Consumer(0x0226),
+        Key::BrowserRefresh => Consumer(0x0227),
+        Key::BrowserFavorites => Consumer(0x022A), // AC Bookmarks
+        Key::LaunchMail => Consumer(0x018A),       // AL Email Reader
+        Key::LaunchApp2 => Consumer(0x0192),       // AL Calculator
+        Key::LaunchApp1 => Consumer(0x0194),       // AL Local Machine Browser
+        Key::Power => System(0x81),
+        Key::Sleep => System(0x82),
+        Key::WakeUp => System(0x83),
+
+        // ----- International / IME -----
+        Key::KanaMode => Keyboard(0x88),   // International2
+        Key::Convert => Keyboard(0x8A),    // International4
+        Key::NonConvert => Keyboard(0x8B), // International5
+        Key::Lang1 => Keyboard(0x90),
+        Key::Lang2 => Keyboard(0x91),
+        Key::Help => Keyboard(0x75),
     }
 }
 

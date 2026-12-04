@@ -25,7 +25,11 @@
 //! input is checked against the focused window and clicks / wheel against the window under the
 //! pointer (cached per window); either case is reported as [`OutputError::Permission`] saying
 //! what to do. Pointer movement is not affected by UIPI and not checked.
+//!
+//! `WindowsKeyMode::Driver` goes through MIDI 2 Keyboard's virtual HID device instead (see
+//! `driver.rs`), with this injector for what has no HID form.
 
+pub(crate) mod driver;
 pub(crate) mod driver_install;
 pub(crate) mod platform;
 
@@ -68,15 +72,16 @@ const MAX_NOTCHES: u32 = 1000;
 /// through its queue (verified with one taking 1 ms per character).
 const TEXT_PIECE: usize = 64;
 
+/// What [`send_inputs`] reports when Windows refuses input altogether (the lock screen, UAC);
+/// the driver backend refuses presses with the same words there.
+pub(crate) const SECURE_SCREEN: &str =
+    "Windows blocked the input: the lock screen, a UAC prompt or another secure screen is active.";
+
 pub(crate) fn create(options: &InjectorOptions) -> Result<Box<dyn Injector>> {
-    Ok(Box::new(SendInputInjector {
-        mode: options.windows_key_mode,
-        inputs: Vec::new(),
-        down: Vec::new(),
-        buttons: HashSet::new(),
-        focus: Target::default(),
-        pointer: Target::default(),
-    }))
+    match options.windows_key_mode {
+        WindowsKeyMode::Driver => Ok(Box::new(driver::DriverInjector::open()?)),
+        mode => Ok(Box::new(SendInputInjector::new(mode))),
+    }
 }
 
 pub(crate) struct SendInputInjector {
@@ -131,6 +136,27 @@ impl Target {
 }
 
 impl SendInputInjector {
+    pub(crate) fn new(mode: WindowsKeyMode) -> Self {
+        SendInputInjector {
+            mode,
+            inputs: Vec::new(),
+            down: Vec::new(),
+            buttons: HashSet::new(),
+            focus: Target::default(),
+            pointer: Target::default(),
+        }
+    }
+
+    /// Whether `key` is down through this injector.
+    pub(crate) fn holds_key(&self, key: Key) -> bool {
+        self.down.iter().any(|held| held.key == key)
+    }
+
+    /// Whether `button` is down through this injector.
+    pub(crate) fn holds_button(&self, button: MouseButton) -> bool {
+        self.buttons.contains(&button)
+    }
+
     fn push_key(&mut self, key: Key, up: bool, layout: &mut Layout) -> Result<()> {
         let wk = keymap::windows(key).ok_or_else(|| unsupported(key))?;
         let mut flags = if up { KEYEVENTF_KEYUP } else { 0 };
@@ -140,11 +166,13 @@ impl SendInputInjector {
         let (vk, scan) = match self.mode {
             // Windows flags an injected VK_RSHIFT as extended, which makes it the "fake shift"
             // (E0 36) that raw-input readers ignore. By scan code it arrives like the real key.
-            WindowsKeyMode::Auto if key == Key::ShiftRight => {
+            // (Driver: the driver backend's stand-in for what has no HID form, sent the
+            // Automatic way.)
+            WindowsKeyMode::Auto | WindowsKeyMode::Driver if key == Key::ShiftRight => {
                 flags |= KEYEVENTF_SCANCODE;
                 (0, wk.scan)
             }
-            WindowsKeyMode::Auto => (layout.vk(wk), wk.scan),
+            WindowsKeyMode::Auto | WindowsKeyMode::Driver => (layout.vk(wk), wk.scan),
             WindowsKeyMode::VirtualKey => (layout.vk(wk), 0),
             WindowsKeyMode::ScanCode => {
                 if key != Key::Pause && layout.maps_scan(wk) {
@@ -332,6 +360,12 @@ impl Drop for SendInputInjector {
     }
 }
 
+/// The virtual key `key` produces on the foreground window's keyboard layout, `None` for keys
+/// without one.
+pub(crate) fn virtual_key(key: Key) -> Option<u16> {
+    keymap::windows(key).map(|wk| Layout::default().vk(wk))
+}
+
 /// Maps a pixel offset into the virtual desktop to the 0..=65535 range of
 /// `MOUSEEVENTF_ABSOLUTE`. Windows turns a normalized value `n` into pixel
 /// `n * size / 65536` (rounded down), so the smallest `n` landing on `offset` is
@@ -342,10 +376,20 @@ fn normalize(offset: i64, size: i32) -> i32 {
     ((offset * 65536 + size - 1) / size).min(65535) as i32
 }
 
-/// [`crate::release_held`]: releases straight through `SendInput`, without an injector and
-/// without a lock. A key goes up by scan code and by the virtual key the current layout gives it
-/// (its press may have been sent either way); a release of a key that is not down is ignored.
+/// [`crate::release_held`]: tells the driver to release everything when an injector has it open,
+/// then releases straight through `SendInput`, without an injector and without a lock. A key goes
+/// up by scan code and by the virtual key the current layout gives it (its press may have been
+/// sent either way); a release of a key that is not down is ignored.
 pub(crate) fn emergency_release(
+    keys: impl Iterator<Item = Key>,
+    buttons: impl Iterator<Item = MouseButton>,
+) {
+    driver::emergency_release();
+    release_by_sendinput(keys, buttons);
+}
+
+/// The `SendInput` part of [`emergency_release`].
+pub(crate) fn release_by_sendinput(
     keys: impl Iterator<Item = Key>,
     buttons: impl Iterator<Item = MouseButton>,
 ) {
@@ -417,11 +461,7 @@ fn send_inputs(inputs: &[INPUT]) -> Result<()> {
         if let Some(name) = platform::elevated_owner(unsafe { GetForegroundWindow() }) {
             return Err(blocked_by_elevation(&name));
         }
-        return Err(OutputError::Permission(
-            "Windows blocked the input: the lock screen, a UAC prompt or another secure screen \
-             is active."
-                .into(),
-        ));
+        return Err(OutputError::Permission(SECURE_SCREEN.into()));
     }
     Err(OutputError::Other(format!(
         "SendInput delivered {sent} of {} events: {}",

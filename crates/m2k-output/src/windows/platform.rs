@@ -34,6 +34,9 @@ use crate::platform::{ForegroundApp, Permissions};
 /// Host process of UWP / WinUI app windows; the real app owns a child window.
 const FRAME_HOST: &str = "ApplicationFrameHost.exe";
 
+/// The UAC prompt.
+const CONSENT: &str = "consent.exe";
+
 /// Mandatory integrity levels (the last sub-authority of the label SID).
 const MEDIUM_INTEGRITY: u32 = 0x2000;
 const HIGH_INTEGRITY: u32 = 0x3000;
@@ -237,6 +240,13 @@ pub(crate) fn elevated_owner(hwnd: HWND) -> Option<String> {
     }
     let (_, info) = window_process(hwnd)?;
     info.elevated.then_some(info.name)
+}
+
+/// Whether `hwnd` belongs to the UAC prompt (`consent.exe`). It shows on the normal desktop when
+/// the prompt's secure desktop is turned off, and real (HID) input could answer it there.
+pub(crate) fn is_uac_prompt(hwnd: HWND) -> bool {
+    !hwnd.is_null()
+        && window_process(hwnd).is_some_and(|(_, info)| info.name.eq_ignore_ascii_case(CONSENT))
 }
 
 /// The process behind a window, with UWP frames resolved to the hosted app.

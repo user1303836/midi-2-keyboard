@@ -62,9 +62,10 @@ pub type Result<T> = std::result::Result<T, OutputError>;
 /// How key events are delivered on Windows.
 ///
 /// Every mode presses physical keys: what a key types follows the active keyboard layout, exactly
-/// like the real key. In every mode Windows refuses input into windows of programs running as
-/// administrator unless midi-2-keyboard runs as administrator too. Brightness, Fast Forward,
-/// Rewind, Eject, Power, Wake Up and Num = have no Windows equivalent.
+/// like the real key. In every mode but Driver, Windows refuses input into windows of programs
+/// running as administrator unless midi-2-keyboard runs as administrator too, and Brightness,
+/// Fast Forward, Rewind, Eject, Power and Wake Up cannot be sent. Num = exists in no mode
+/// (Windows keyboard layouts have no such key).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowsKeyMode {
@@ -81,6 +82,14 @@ pub enum WindowsKeyMode {
     /// Virtual-key codes only. Programs that read scan codes (most games, and apps that tell
     /// left and right modifiers apart that way) may ignore these keys.
     VirtualKey,
+    /// Through MIDI 2 Keyboard's own driver, a virtual keyboard and mouse that is installed
+    /// separately. To Windows and to every program the input comes from a real keyboard and
+    /// mouse: it reaches programs running as administrator and games that ignore simulated
+    /// input, and Brightness, Fast Forward, Rewind, Eject, Power and Wake Up work. Numpad keys
+    /// follow NumLock like a real keypad. Text, and moving the pointer to a screen position,
+    /// still go the Automatic way. Nothing is pressed while the screen is locked or a Windows
+    /// security prompt is in front. Without the driver, keys are sent the Automatic way.
+    Driver,
 }
 
 /// Which injection backend to use on Linux.
@@ -116,16 +125,19 @@ pub struct InjectorOptions {
 
 /// Platform input injection. All methods send immediately and return quickly (no sleeping).
 pub trait Injector: Send {
-    /// Short backend identifier for diagnostics, e.g. `"windows-sendinput"`, `"macos-cgevent"`,
-    /// `"linux-uinput"`, `"linux-x11"`, `"null"`.
+    /// Short backend identifier for diagnostics, e.g. `"windows-sendinput"`, `"windows-driver"`,
+    /// `"macos-cgevent"`, `"linux-uinput"`, `"linux-x11"`, `"null"`. The one actually in use: a
+    /// Windows driver backend that lost its device says `"windows-sendinput"` from then on.
     fn name(&self) -> &'static str;
 
-    /// Whether `key` can be sent by this backend.
+    /// Whether `key` can be sent by this backend. Changes only together with [`Injector::name`]
+    /// (the Windows driver backend losing its device).
     fn supports(&self, key: Key) -> bool;
 
     /// `true` when the OS itself auto-repeats keys that are held down through this backend
-    /// (X11, uinput). When `false` (Windows, macOS) the engine emulates keyboard auto-repeat by
-    /// calling [`Injector::key_down`] again for the held key.
+    /// (X11, uinput, the Windows driver while it has its device). When `false` (SendInput,
+    /// macOS) the engine emulates keyboard auto-repeat by calling [`Injector::key_down`] again
+    /// for the held key. Can change while the backend runs: ask for every press.
     fn repeats_held_keys(&self) -> bool {
         false
     }

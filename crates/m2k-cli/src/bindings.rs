@@ -18,6 +18,7 @@ pub fn run(args: &[String]) -> i32 {
         m2k_output::platform::Permissions::export_all(&cfg)?;
         m2k_output::platform::ForegroundApp::export_all(&cfg)?;
         m2k_output::platform::DriverOutcome::export_all(&cfg)?;
+        m2k_output::platform::DriverState::export_all(&cfg)?;
         Ok(())
     })();
     match result {

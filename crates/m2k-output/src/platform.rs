@@ -85,6 +85,51 @@ pub fn is_elevated() -> bool {
     catch_unwind(imp::is_elevated).unwrap_or(false)
 }
 
+/// Whether MIDI 2 Keyboard's own input driver (Windows, `WindowsKeyMode::Driver`) can be used.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DriverState {
+    /// There is no such driver on this platform (everywhere but Windows).
+    Unsupported,
+    /// No device of the driver is present: it is not installed, or its device is not running
+    /// (disabled, or waiting for a restart).
+    NotInstalled,
+    /// Installed and answering. `version` is the protocol it speaks, the one this build speaks.
+    Ready { version: u32 },
+    /// Installed, but it speaks protocol `version` and this build of the app needs `expected`.
+    Incompatible { version: u32, expected: u32 },
+    /// The device is there but could not be used: opening it, or asking it for its version,
+    /// failed.
+    Failed { error: String },
+}
+
+/// Looks for MIDI 2 Keyboard's input driver and asks it for its protocol version. Takes a few
+/// milliseconds (it lists the HID devices), so call it on demand or on a slow timer; never
+/// panics.
+pub fn driver_state() -> DriverState {
+    #[cfg(windows)]
+    {
+        catch_unwind(crate::windows::driver::state).unwrap_or_else(|_| DriverState::Failed {
+            error: "The driver check failed unexpectedly.".into(),
+        })
+    }
+    #[cfg(not(windows))]
+    DriverState::Unsupported
+}
+
+/// Why the injector that was using MIDI 2 Keyboard's input driver lost it (the device was
+/// removed, disabled or updated, or stopped answering), from then on until an injector opens
+/// the device again. That injector sends everything the Automatic way in the meantime. Cheap;
+/// always `None` but on Windows.
+pub fn driver_lost() -> Option<String> {
+    #[cfg(windows)]
+    {
+        crate::windows::driver::lost()
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Starts this program again with administrator rights, passing `args` (Windows: the UAC
 /// prompt, which only the user can answer; this call waits for that answer). On `Ok` the
 /// elevated copy is starting: the caller should exit promptly, and the new instance must not be

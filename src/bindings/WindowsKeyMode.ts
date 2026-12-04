@@ -4,8 +4,9 @@
  * How key events are delivered on Windows.
  *
  * Every mode presses physical keys: what a key types follows the active keyboard layout, exactly
- * like the real key. In every mode Windows refuses input into windows of programs running as
- * administrator unless midi-2-keyboard runs as administrator too. Brightness, Fast Forward,
- * Rewind, Eject, Power, Wake Up and Num = have no Windows equivalent.
+ * like the real key. In every mode but Driver, Windows refuses input into windows of programs
+ * running as administrator unless midi-2-keyboard runs as administrator too, and Brightness,
+ * Fast Forward, Rewind, Eject, Power and Wake Up cannot be sent. Num = exists in no mode
+ * (Windows keyboard layouts have no such key).
  */
-export type WindowsKeyMode = "auto" | "scan_code" | "virtual_key";
+export type WindowsKeyMode = "auto" | "scan_code" | "virtual_key" | "driver";
