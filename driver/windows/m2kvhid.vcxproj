@@ -64,6 +64,9 @@
     </ResourceCompile>
     <Link>
       <AdditionalDependencies>%(AdditionalDependencies);mincore.lib</AdditionalDependencies>
+      <!-- The driver names its debug file without the builder's directory (which would put
+           their account name into the DLL). -->
+      <AdditionalOptions>/PDBALTPATH:m2kvhid.pdb %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -75,7 +78,7 @@
     <!-- The package's version (DriverVer). Windows prefers the higher one when two packages
          fit a device: raise it with every change to the driver or the INF. -->
     <Inf Include="m2kvhid.inx">
-      <TimeStamp>1.0.0.0</TimeStamp>
+      <TimeStamp>1.0.0.1</TimeStamp>
     </Inf>
     <FilesToPackage Include="$(TargetPath)" />
   </ItemGroup>
