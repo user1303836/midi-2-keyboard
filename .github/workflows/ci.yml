@@ -57,3 +57,23 @@ jobs:
 
       - name: Check the Rust workspace (including the desktop shell)
         run: cargo check --workspace --all-targets
+
+  # The virtual HID driver for Windows (driver/windows). windows-2022 on purpose: that image
+  # carries Visual Studio's driver toolsets and the Windows Driver Kit; newer images carry only
+  # the toolsets, and the script then fetches the kit as NuGet packages. Unsigned here: the
+  # job only proves that the driver and its package build.
+  driver:
+    name: Driver (Windows)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the driver package
+        shell: pwsh
+        run: ./driver/windows/build.ps1 -Sign none
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: m2kvhid-unsigned
+          path: driver/windows/package/
+          if-no-files-found: error
