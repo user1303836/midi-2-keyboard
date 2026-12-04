@@ -174,10 +174,15 @@ fn make_injector(config: &Config, dry_run: bool) -> Made {
 
 /// The notice for keys going out the Automatic way because the chosen one failed with `error`.
 fn fallback_notice(error: &OutputError) -> String {
-    let reason = match error {
-        OutputError::Unavailable(reason) => reason.trim().to_string(),
-        other => other.to_string(),
-    };
+    match error {
+        OutputError::Unavailable(reason) => notice_for(reason),
+        other => notice_for(&other.to_string()),
+    }
+}
+
+/// The notice for keys going out the Automatic way for `reason` (a sentence).
+fn notice_for(reason: &str) -> String {
+    let reason = reason.trim();
     let stop = if reason.ends_with(['.', '!', '?']) { "" } else { "." };
     format!("{reason}{stop} Keys are sent the Automatic way instead.")
 }
@@ -1180,7 +1185,8 @@ impl Inner {
 
     /// Re-reads OS permissions; when something changed (the user granted access, a session
     /// came up) retries the output backend. While the output goes out another way than the
-    /// settings ask for, tries that way again.
+    /// settings ask for, tries that way again. Notices when the Windows driver went away under
+    /// the injector using it.
     fn check_permissions(&self) {
         let current = platform::permissions();
         let changed = {
@@ -1191,8 +1197,15 @@ impl Inner {
         };
         let broken = !lock(&self.backend_error).is_empty();
         let falling_back = !lock(&self.backend_notice).is_empty();
+        let driver_mode =
+            || lock(&self.config).settings.injector.windows_key_mode == WindowsKeyMode::Driver;
+        // The driver injector lost its device (removed, disabled, updated, not answering) and
+        // has sent everything the Automatic way since. Cheap to ask.
+        let lost = (!broken && !falling_back && !self.dry_run && driver_mode())
+            .then(platform::driver_lost)
+            .flatten();
         // A retry must not install an injector for settings that a config change is replacing.
-        let _applying = (broken || falling_back).then(|| lock(&self.applying));
+        let _applying = (broken || falling_back || lost.is_some()).then(|| lock(&self.applying));
         if broken {
             // No working backend yet: try again (the user may just have granted access).
             let config = lock(&self.config).clone();
@@ -1227,6 +1240,24 @@ impl Inner {
                     }
                 }
             }
+        } else if let Some(reason) = lost
+            && driver_mode()
+        {
+            // An Automatic injector of its own instead: the swap releases everything held (what
+            // the driver had down went up with it), so the engine's picture is true again. The
+            // notice is told once; the branch above then retries the driver.
+            let options = lock(&self.config).settings.injector.clone();
+            let auto = InjectorOptions { windows_key_mode: WindowsKeyMode::Auto, ..options };
+            self.install_injector(match m2k_output::create_injector(&auto) {
+                Ok(injector) => {
+                    Made { injector, error: String::new(), notice: notice_for(&reason) }
+                }
+                Err(error) => Made {
+                    injector: Box::new(NullInjector),
+                    error: error.to_string(),
+                    notice: String::new(),
+                },
+            });
         } else if changed {
             self.publish_permissions();
         }

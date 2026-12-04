@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use m2k_output::platform::{self, DRIVER_HARDWARE_ID, DriverOutcome};
+use m2k_output::platform::{self, DRIVER_HARDWARE_ID, DriverOutcome, DriverState};
 
 const USAGE: &str = "usage: m2k driver status [dir | m2kvhid.inf]
                           (with a package: is it newer than the installed driver)
@@ -67,6 +67,16 @@ fn status(package: Option<PathBuf>) -> i32 {
     }
     let installation = platform::driver_installation();
     println!("hardware id  {DRIVER_HARDWARE_ID}");
+    let state = match platform::driver_state() {
+        DriverState::Ready { version } => format!("ready: the app can use it (protocol {version})"),
+        DriverState::NotInstalled => "not installed, or its device is not running".into(),
+        DriverState::Incompatible { version, expected } => {
+            format!("speaks protocol {version}, this build needs {expected}")
+        }
+        DriverState::Failed { error } => format!("cannot be used: {error}"),
+        DriverState::Unsupported => "not available on this platform".into(),
+    };
+    println!("state        {state}");
     if installation.devices.is_empty() {
         println!("device       none");
     }
