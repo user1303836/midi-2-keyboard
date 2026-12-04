@@ -32,3 +32,6 @@ Thumbs.db
 # The virtual HID driver: build output and the built package
 /driver/windows/build/
 /driver/windows/package/
+
+# The Windows driver package staged for bundling by src-tauri/build.rs
+src-tauri/driver-package/

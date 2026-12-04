@@ -18,6 +18,7 @@
 //!   as status items do there.
 //! - Linux: AppIndicator icons deliver no clicks, so the menu's "Open" item is the way back.
 
+mod driver;
 mod placement;
 mod session;
 
@@ -26,8 +27,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use m2k_core::{
-    Action, Config, EngineEvent, Profile, Runtime, RuntimeEvent, Settings, Snapshot, hotkey_label,
-    pause_hotkey_problem, store,
+    Action, Config, DriverResult, DriverStatus, EngineEvent, Profile, Runtime, RuntimeEvent,
+    Settings, Snapshot, hotkey_label, pause_hotkey_problem, store,
 };
 use m2k_output::Key;
 use placement::Placement;
@@ -264,6 +265,33 @@ fn restart_as_admin(app: AppHandle) -> Result<(), String> {
     tauri_plugin_single_instance::destroy(&app);
     quit_app(&app);
     Ok(())
+}
+
+/// Where the Windows driver stands, and whether this build carries it (Settings).
+#[tauri::command(async)]
+fn driver_status(app: AppHandle) -> DriverStatus {
+    app.state::<driver::Driver>().status(&app)
+}
+
+/// Installs or updates the Windows driver through an elevated helper (the UAC prompt). `force`
+/// installs it again even when Windows has that version already.
+#[tauri::command]
+async fn driver_install(app: AppHandle, force: bool) -> Result<DriverResult, String> {
+    run_driver_task(app, driver::Task::Install { force }).await
+}
+
+/// Removes the Windows driver through an elevated helper (the UAC prompt).
+#[tauri::command]
+async fn driver_remove(app: AppHandle) -> Result<DriverResult, String> {
+    run_driver_task(app, driver::Task::Remove).await
+}
+
+/// The helper blocks until it ends (and Windows may ask its own questions meanwhile): it waits
+/// on a thread of its own. The runtime picks the driver up (or lets go of it) by itself.
+async fn run_driver_task(app: AppHandle, task: driver::Task) -> Result<DriverResult, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<driver::Driver>().run(&app, task))
+        .await
+        .map_err(|error| format!("The driver helper could not be run: {error}"))
 }
 
 #[tauri::command]
@@ -760,6 +788,10 @@ fn wait_for_exit(pid: u32) {
 fn wait_for_exit(_pid: u32) {}
 
 fn main() {
+    // Started through the UAC prompt to install or remove the driver: do only that.
+    if let Some(code) = driver::run_helper_if_asked() {
+        std::process::exit(code);
+    }
     // Whatever panics from here on, nothing this process pressed stays down; and a crash leaves
     // an entry in crash.log, which the next start mentions once.
     m2k_output::install_panic_release(m2k_midi::input::catching_panics);
@@ -796,8 +828,12 @@ fn main() {
             import_profiles,
             parse_profile_text,
             restart_as_admin,
+            driver_status,
+            driver_install,
+            driver_remove,
             quit,
         ])
+        .manage(driver::Driver::default())
         .setup(move |app| {
             let handle = app.handle().clone();
             let path = store::default_path();

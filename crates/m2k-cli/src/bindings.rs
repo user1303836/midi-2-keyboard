@@ -11,6 +11,7 @@ pub fn run(args: &[String]) -> i32 {
     let result = (|| -> Result<(), ts_rs::ExportError> {
         m2k_core::Snapshot::export_all(&cfg)?;
         m2k_core::RuntimeEvent::export_all(&cfg)?;
+        m2k_core::DriverResult::export_all(&cfg)?;
         m2k_core::Config::export_all(&cfg)?;
         m2k_core::EngineEvent::export_all(&cfg)?;
         m2k_core::EngineStatus::export_all(&cfg)?;

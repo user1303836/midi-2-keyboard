@@ -348,6 +348,35 @@ pub fn driver_installation() -> DriverInstallation {
 #[cfg(not(windows))]
 const NO_DRIVER: &str = "The MIDI 2 Keyboard driver exists only for Windows.";
 
+/// Why [`run_elevated`] did not run its program to the end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElevationError {
+    /// The user declined the UAC prompt: nothing ran.
+    Cancelled,
+    /// Windows could not start it (or this is not Windows); a sentence for the user.
+    Failed(String),
+}
+
+/// Runs this program once more with administrator rights, passing `args`, and waits for it to
+/// end: a one-off elevated helper, not a restart (Windows: the UAC prompt, which only the user
+/// can answer). Returns the helper's exit code. Blocks for as long as the helper runs, so call
+/// it off the UI thread. Windows only.
+pub fn run_elevated(args: &[String]) -> Result<u32, ElevationError> {
+    #[cfg(windows)]
+    {
+        catch_unwind(AssertUnwindSafe(|| imp::run_elevated(args))).unwrap_or_else(|_| {
+            Err(ElevationError::Failed(
+                "Running the administrator helper failed unexpectedly.".into(),
+            ))
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = args;
+        Err(ElevationError::Failed(NO_ELEVATION.into()))
+    }
+}
+
 #[cfg(target_os = "linux")]
 use crate::linux::platform as imp;
 #[cfg(target_os = "macos")]

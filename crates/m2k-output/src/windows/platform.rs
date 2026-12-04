@@ -18,18 +18,21 @@ use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
 };
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    GetCurrentProcess, GetExitCodeProcess, INFINITE, OpenProcess, OpenProcessToken,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    WaitForSingleObject,
 };
-use windows_sys::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
+use windows_sys::Win32::UI::Shell::{
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GW_OWNER, GWL_EXSTYLE, GetForegroundWindow, GetWindow,
-    GetWindowLongW, GetWindowThreadProcessId, InternalGetWindowText, IsWindowVisible,
+    GetWindowLongW, GetWindowThreadProcessId, InternalGetWindowText, IsWindowVisible, SW_HIDE,
     SW_SHOWNORMAL, WS_EX_TOOLWINDOW,
 };
 use windows_sys::core::BOOL;
 
-use crate::platform::{ForegroundApp, Permissions};
+use crate::platform::{ElevationError, ForegroundApp, Permissions};
 
 /// Host process of UWP / WinUI app windows; the real app owns a child window.
 const FRAME_HOST: &str = "ApplicationFrameHost.exe";
@@ -171,6 +174,64 @@ pub(crate) fn relaunch_elevated(args: &[String]) -> Result<(), String> {
             std::io::Error::from_raw_os_error(error as i32)
         ))
     }
+}
+
+/// Runs the current executable through the "runas" verb (the UAC prompt) with `args`, without
+/// a window, and waits for it to exit. Returns its exit code.
+pub(crate) fn run_elevated(args: &[String]) -> Result<u32, ElevationError> {
+    let exe = std::env::current_exe()
+        .map_err(|e| ElevationError::Failed(format!("Cannot find the program file: {e}")))?;
+    let file = wide(exe.as_os_str());
+    let parameters = wide(command_line(args).as_ref());
+    let directory = exe.parent().map(|dir| wide(dir.as_os_str()));
+    let verb = wide("runas".as_ref());
+    // ShellExecuteEx wants COM; keep whatever apartment the thread already has.
+    let com = unsafe {
+        CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32)
+    };
+    // SAFETY: plain C struct, all-zero is its documented "unused" state.
+    let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+    // Hand back the process, to wait for it; return only once it is underway.
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+    info.lpVerb = verb.as_ptr();
+    info.lpFile = file.as_ptr();
+    info.lpParameters = parameters.as_ptr();
+    info.lpDirectory = directory.as_ref().map_or(std::ptr::null(), |dir| dir.as_ptr());
+    info.nShow = SW_HIDE;
+    let started = unsafe { ShellExecuteExW(&mut info) } != 0;
+    let error = unsafe { GetLastError() };
+    if com >= 0 {
+        unsafe { CoUninitialize() }; // S_OK / S_FALSE: we initialized, so we balance it
+    }
+    if !started {
+        return Err(if error == ERROR_CANCELLED {
+            ElevationError::Cancelled
+        } else {
+            ElevationError::Failed(format!(
+                "Windows could not start the administrator helper: {}",
+                std::io::Error::from_raw_os_error(error as i32)
+            ))
+        });
+    }
+    let process = info.hProcess;
+    if process.is_null() {
+        // Started, but Windows handed back no process (a DDE launch): nothing to wait on.
+        return Err(ElevationError::Failed(
+            "Windows did not report what the administrator helper did.".into(),
+        ));
+    }
+    // SAFETY: `process` is the handle SEE_MASK_NOCLOSEPROCESS gave us; closed exactly once below.
+    let code = unsafe {
+        WaitForSingleObject(process, INFINITE);
+        let mut code = 0u32;
+        let ok = GetExitCodeProcess(process, &mut code) != 0;
+        CloseHandle(process);
+        ok.then_some(code)
+    };
+    code.ok_or_else(|| {
+        ElevationError::Failed("Windows did not report how the administrator helper ended.".into())
+    })
 }
 
 /// Joins arguments into one command line that `CommandLineToArgvW` (and Rust's

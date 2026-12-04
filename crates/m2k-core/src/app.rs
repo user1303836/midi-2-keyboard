@@ -3,7 +3,7 @@
 
 use m2k_midi::input::PortStatus;
 use m2k_output::Key;
-use m2k_output::platform::Permissions;
+use m2k_output::platform::{DriverOutcome, DriverState, Permissions};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -76,4 +76,39 @@ pub enum RuntimeEvent {
     /// The config was changed by something other than this front end (an action switched the
     /// selected profile, the file was re-imported, ...).
     Config { config: Config },
+}
+
+/// The Windows virtual HID driver, as Settings shows it ("How keys are sent").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DriverStatus {
+    /// What the probe finds (`Unsupported` everywhere but Windows).
+    pub driver: DriverState,
+    /// The driver package is part of this build (the app's resources hold it).
+    pub packaged: bool,
+    /// Windows has to restart to finish installing, updating or removing the driver.
+    pub restart_needed: bool,
+    /// The installed driver's version (`1.0.0.0`); empty when none is installed.
+    pub installed_version: String,
+    /// The version of the driver this build carries; empty when it carries none.
+    pub bundled_version: String,
+    /// The bundled driver is newer than the installed one: installing updates it.
+    pub update_available: bool,
+    /// What Windows reports as wrong with the driver's device (as Device Manager would); empty
+    /// when nothing is.
+    pub problem: String,
+}
+
+/// What an install or a removal of the driver came to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DriverResult {
+    /// The driver's state afterwards.
+    pub status: DriverStatus,
+    /// What was done; `None` when nothing was (declined, or failed).
+    pub outcome: Option<DriverOutcome>,
+    /// The Windows permission prompt was declined: nothing changed.
+    pub cancelled: bool,
+    /// Why it failed, as a sentence for the user; empty otherwise.
+    pub error: String,
 }

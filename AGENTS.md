@@ -124,6 +124,16 @@ not carry the account name of whoever built it (a few hundred dependency paths o
 (`src-tauri`) is not a default workspace member: it needs the built frontend (`npm run build`) to
 compile, so plain `cargo check` skips it.
 
+On Windows, `src-tauri/build.rs` puts the driver package (`driver/windows/package/`, see below)
+into the app's resources as `driver/` when it exists, through the git-ignored
+`src-tauri/driver-package/` and `tauri.windows.conf.json`; without it the build still succeeds
+and the app says the driver is not part of it. An unsigned package is left out unless
+`M2K_BUNDLE_UNSIGNED_DRIVER=1`. A package signed with the self-signed development certificate
+makes every machine that installs it trust this machine's certificate, so a **release** build
+leaves it out unless `M2K_BUNDLE_DEV_DRIVER=1`: set that only for a build meant for the owner's
+own machine, never for one handed to anybody else. Debug builds and `tauri dev` take the
+checkout's package as it is.
+
 ### The Windows driver
 
 `driver/windows/build.ps1` builds the driver and leaves a signed package in the git-ignored
