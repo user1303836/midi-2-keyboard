@@ -62,6 +62,9 @@ crates/
 src-tauri/      Tauri v2 desktop shell: commands/events between the runtime and the UI, tray,
                 autostart, single-instance. While the app sits in the tray there is no window
                 (and no webview) at all; it is rebuilt on demand.
+driver/windows/ The virtual HID keyboard and mouse for Windows: a UMDF 2 HID minidriver in C
+                (`m2kvhid.c`), its INF, and `build.ps1`. `protocol.h` is the contract with its
+                one client, `m2k-output`'s driver injector (the "Driver" key mode).
 examples/       Importable example profiles.
 src/            React + TypeScript + Vite frontend.
 src/bindings/   TypeScript types GENERATED from the Rust types with ts-rs. Never edit by hand.
@@ -120,6 +123,31 @@ not carry the account name of whoever built it (a few hundred dependency paths o
 **Make release builds through the wrapper**; a plain `cargo build --release` leaves the paths in. The Tauri shell
 (`src-tauri`) is not a default workspace member: it needs the built frontend (`npm run build`) to
 compile, so plain `cargo check` skips it.
+
+### The Windows driver
+
+`driver/windows/build.ps1` builds the driver and leaves a signed package in the git-ignored
+`driver/windows/package/` (see the script's header for what it needs and the signing choices).
+It is a separate build: C, MSVC and the Windows Driver Kit, not cargo. CI builds it unsigned.
+
+- The report formats, commands and the watchdog are defined once, in `protocol.h`. The Rust
+  client mirrors them; change both together and raise `M2K_PROTOCOL_VERSION` when an old client
+  would misbehave.
+- Raise the package version (`TimeStamp` of the `Inf` item in `m2kvhid.vcxproj`) with every
+  change to the driver or the INF: "is the installed driver older than the bundled one" is a
+  comparison of that number.
+- Everything in the driver runs under the device's synchronization scope. Keep it that way:
+  reports must reach Windows in the order they were written (a press and its release swapped
+  is a stuck key).
+- The INF names Windows' own `mshidumdf.sys` and `WUDFRd.sys` itself instead of including
+  `MsHidUmdf.inf`, because that file only exists on Windows 11; this is why the kit's package
+  check is switched off in the project.
+- Installing, updating or removing the driver needs administrator rights and changes the
+  machine for every user of it: ask the owner first, and do not do it from a helper's clone
+  while another agent is testing against the installed one.
+- To check the driver without typing into anybody's window, use F13 (HID usage 0x68, virtual
+  key 0x7C): nothing reacts to it, and `GetAsyncKeyState` reads it back without a foreground
+  window. `.agents/verify-scripts/driver/proto.ps1` does exactly that.
 
 ### Checking Linux and macOS from the Windows dev machine
 
