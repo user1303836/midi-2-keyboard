@@ -26,6 +26,7 @@
 //! pointer (cached per window); either case is reported as [`OutputError::Permission`] saying
 //! what to do. Pointer movement is not affected by UIPI and not checked.
 
+pub(crate) mod driver_install;
 pub(crate) mod platform;
 
 use std::collections::HashSet;

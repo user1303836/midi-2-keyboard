@@ -4,6 +4,7 @@
 //! poll a few times per second and must never panic.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -93,6 +94,129 @@ pub fn relaunch_elevated(args: &[String]) -> Result<(), String> {
     catch_unwind(AssertUnwindSafe(|| imp::relaunch_elevated(args)))
         .unwrap_or_else(|_| Err("Restarting as administrator failed unexpectedly.".into()))
 }
+
+/// The hardware id the Windows driver package (`driver/windows`) installs on: a root-enumerated
+/// device, not one on a bus. Same as `M2K_HARDWARE_ID` in `driver/windows/protocol.h`.
+pub const DRIVER_HARDWARE_ID: &str = r"Root\M2KVirtualHid";
+
+/// The driver package's setup information file. The package directory holds it with its catalog
+/// and binary (`m2kvhid.cat`, `m2kvhid.dll`), and, when the package is signed with a certificate
+/// of its own, that certificate as `m2kvhid.cer`.
+pub const DRIVER_INF: &str = "m2kvhid.inf";
+
+/// What [`install_driver`] or [`remove_driver`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum DriverChange {
+    /// The device was created and the driver installed on it.
+    Installed,
+    /// The device was there; the package replaced its driver (Windows ranked it newer, or the
+    /// install was forced).
+    Updated,
+    /// The device was there and its driver is this package's version or newer: nothing changed.
+    AlreadyCurrent,
+    /// The device, every copy of the package in the driver store and the certificate the install
+    /// added are gone.
+    Removed,
+    /// There was nothing to remove.
+    NotInstalled,
+}
+
+/// The outcome of [`install_driver`] or [`remove_driver`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DriverOutcome {
+    pub change: DriverChange,
+    /// Windows has to restart before the change takes full effect.
+    pub restart_needed: bool,
+    /// The above in a sentence or two for the user ("The driver is updated. Restart Windows to
+    /// finish.").
+    pub message: String,
+}
+
+/// What of the driver is on this machine: its devices, its packages in the driver store and the
+/// certificate stores holding its certificate. For diagnostics (`m2k driver
+/// status`); whether the driver can be used right now is [`driver_state`]'s business.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct DriverInstallation {
+    pub devices: Vec<DriverDevice>,
+    pub packages: Vec<DriverPackage>,
+    /// "Root", "TrustedPublisher": the machine certificate stores holding a certificate of the
+    /// driver's (one an install added, or one named "MIDI 2 Keyboard driver …").
+    pub certificate_stores: Vec<String>,
+}
+
+/// A device with the driver's hardware id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DriverDevice {
+    /// E.g. `ROOT\HIDCLASS\0000`.
+    pub instance_id: String,
+    /// `false`: Windows remembers the device, but it is not there.
+    pub present: bool,
+    /// What Device Manager would report as the device's problem; empty when there is none.
+    pub problem: String,
+    pub restart_needed: bool,
+    /// The driver store's name of the package installed on it (`oem12.inf`); empty when none.
+    pub inf: String,
+    /// The installed driver's version; empty when none.
+    pub version: String,
+}
+
+/// A copy of the driver package in the driver store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct DriverPackage {
+    /// The driver store's name for it, e.g. `oem12.inf`.
+    pub inf: String,
+    /// Its version (`DriverVer`), e.g. `1.0.0.0`, as [`DriverDevice::version`] gives it.
+    pub version: String,
+    /// The date of its `DriverVer`, as the INF states it (`MM/DD/YYYY`).
+    pub date: String,
+}
+
+/// Installs the Windows driver from the package directory `package` (or the path of its
+/// [`DRIVER_INF`]), or updates it in place. Needs administrator rights (an `Err` saying so,
+/// before anything is touched, without them). Idempotent: one device at most, created only when
+/// there is none; the package goes onto it only when Windows ranks it newer than the installed
+/// driver, unless `force`. A `m2kvhid.cer` next to the INF is first added to the machine's Root
+/// and TrustedPublisher certificate stores (only a certificate limited to signing code). Blocks
+/// for seconds, and as long as the user takes to answer Windows' own prompt when it asks whether
+/// to trust the publisher. `Err` is a sentence for the user. Windows only.
+pub fn install_driver(package: &Path, force: bool) -> Result<DriverOutcome, String> {
+    #[cfg(windows)]
+    return catch_unwind(AssertUnwindSafe(|| {
+        crate::windows::driver_install::install(package, force)
+    }))
+    .unwrap_or_else(|_| Err("Installing the driver failed unexpectedly.".into()));
+    #[cfg(not(windows))]
+    {
+        let _ = (package, force);
+        Err(NO_DRIVER.into())
+    }
+}
+
+/// Removes the Windows driver: every device with [`DRIVER_HARDWARE_ID`] (also ones that are not
+/// there), every copy of the package in the driver store, and its certificate (see
+/// [`DriverInstallation::certificate_stores`]).
+/// Needs administrator rights. `Err` is a sentence for the user. Windows only.
+pub fn remove_driver() -> Result<DriverOutcome, String> {
+    #[cfg(windows)]
+    return catch_unwind(crate::windows::driver_install::remove)
+        .unwrap_or_else(|_| Err("Removing the driver failed unexpectedly.".into()));
+    #[cfg(not(windows))]
+    Err(NO_DRIVER.into())
+}
+
+/// What of the driver is installed (see [`DriverInstallation`]). Takes some milliseconds (it
+/// lists the root-enumerated devices and reads the driver store's INF files): call it on demand.
+/// Empty outside Windows.
+pub fn driver_installation() -> DriverInstallation {
+    #[cfg(windows)]
+    return catch_unwind(crate::windows::driver_install::installation).unwrap_or_default();
+    #[cfg(not(windows))]
+    DriverInstallation::default()
+}
+
+#[cfg(not(windows))]
+const NO_DRIVER: &str = "The MIDI 2 Keyboard driver exists only for Windows.";
 
 #[cfg(target_os = "linux")]
 use crate::linux::platform as imp;

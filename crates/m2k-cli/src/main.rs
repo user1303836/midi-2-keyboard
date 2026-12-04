@@ -5,6 +5,7 @@
 mod bench;
 mod bindings;
 mod devices;
+mod driver;
 mod outputs;
 mod run;
 mod simulate;
@@ -20,7 +21,9 @@ commands:
                            run a config headless against the real MIDI inputs (Ctrl+C stops)
   simulate <args>          run a config against scripted MIDI input and print what would be sent
   bench [options]          measure the engine's hot path (throughput, cost per message, allocations)
-  export-bindings [dir]    write the TypeScript bindings (default: src/bindings)";
+  export-bindings [dir]    write the TypeScript bindings (default: src/bindings)
+  driver status | install [dir] [--force] | remove
+                           the Windows keyboard driver (install and remove as administrator)";
 
 /// Counts allocations while `m2k bench` measures; otherwise just the system allocator.
 #[global_allocator]
@@ -40,6 +43,7 @@ fn main() {
         Some("simulate") => simulate::run(rest),
         Some("bench") => bench::run(rest),
         Some("export-bindings") => bindings::run(rest),
+        Some("driver") => driver::run(rest),
         _ => {
             eprintln!("{USAGE}");
             2
