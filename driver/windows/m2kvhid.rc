@@ -1,0 +1,15 @@
+#include <windows.h>
+#include <ntverp.h>
+
+#define VER_FILETYPE VFT_DLL
+#define VER_FILESUBTYPE VFT2_UNKNOWN
+#define VER_FILEDESCRIPTION_STR "MIDI 2 Keyboard virtual HID device"
+#define VER_INTERNALNAME_STR "m2kvhid.dll"
+#define VER_ORIGINALFILENAME_STR "m2kvhid.dll"
+
+#undef VER_COMPANYNAME_STR
+#define VER_COMPANYNAME_STR "MIDI 2 Keyboard"
+#undef VER_PRODUCTNAME_STR
+#define VER_PRODUCTNAME_STR "MIDI 2 Keyboard"
+
+#include <common.ver>

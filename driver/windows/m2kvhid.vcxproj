@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The virtual HID driver: a UMDF 2 driver DLL plus its INF. Needs the Visual Studio C++
+     build tools and the Windows Driver Kit; see build.ps1 in this directory. -->
+<Project DefaultTargets="Build" ToolsVersion="12.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{6B0D3B0E-5A0B-4D0F-9C55-4D324B564849}</ProjectGuid>
+    <RootNamespace>m2kvhid</RootNamespace>
+    <!-- UMDF 2.15 is what Windows 10 1507 and everything later carries; the driver uses
+         nothing newer, and a higher version would not load on Windows 10. -->
+    <UMDF_VERSION_MAJOR>2</UMDF_VERSION_MAJOR>
+    <UMDF_VERSION_MINOR>15</UMDF_VERSION_MINOR>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">x64</Platform>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <TargetVersion>Windows10</TargetVersion>
+    <!-- Link against what Windows 10 2004 (build 19041) has, whatever the kit's own version. -->
+    <_NT_TARGET_VERSION>0xA000008</_NT_TARGET_VERSION>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">True</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)' != 'Debug'">False</UseDebugLibraries>
+    <DriverTargetPlatform>Windows Driver</DriverTargetPlatform>
+    <DriverType>UMDF</DriverType>
+    <PlatformToolset>WindowsUserModeDriver10.0</PlatformToolset>
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <!-- The package is signed by build.ps1, not by the project. -->
+    <SignMode>Off</SignMode>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <TargetName>m2kvhid</TargetName>
+    <!-- The Spectre-mitigated runtime libraries are a separate Visual Studio component; a
+         driver without hardware or secrets does not need them. (Set here, after the
+         toolset's defaults, which switch it on.) -->
+    <SpectreMitigation>false</SpectreMitigation>
+    <!-- The kit's INF checker insists that a service's binary is a file the package copies.
+         On Windows 11 that is solved by including Windows' own MsHidUmdf.inf; Windows 10 has
+         no such file, so the INF names mshidumdf.sys and WUDFRd.sys (both part of Windows)
+         itself, which the checker rejects. Windows installs it all the same. -->
+    <SkipPackageVerification>true</SkipPackageVerification>
+    <IntDir>$(MSBuildProjectDirectory)\build\$(Configuration)\obj\</IntDir>
+    <OutDir>$(MSBuildProjectDirectory)\build\$(Configuration)\</OutDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>%(PreprocessorDefinitions);_UNICODE;UNICODE</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);$(DDK_INC_PATH)\wdm</AdditionalIncludeDirectories>
+      <WarningLevel>Level4</WarningLevel>
+      <TreatWarningAsError>true</TreatWarningAsError>
+      <ExceptionHandling></ExceptionHandling>
+    </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(DDK_INC_PATH);$(DDK_INC_PATH)\wdm</AdditionalIncludeDirectories>
+    </ResourceCompile>
+    <Link>
+      <AdditionalDependencies>%(AdditionalDependencies);mincore.lib</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="m2kvhid.c" />
+    <ResourceCompile Include="m2kvhid.rc" />
+    <ClInclude Include="protocol.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The package's version (DriverVer). Windows prefers the higher one when two packages
+         fit a device: raise it with every change to the driver or the INF. -->
+    <Inf Include="m2kvhid.inx">
+      <TimeStamp>1.0.0.0</TimeStamp>
+    </Inf>
+    <FilesToPackage Include="$(TargetPath)" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

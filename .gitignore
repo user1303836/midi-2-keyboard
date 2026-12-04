@@ -28,3 +28,7 @@ Thumbs.db
 *.log
 .env
 .env.*
+
+# The virtual HID driver: build output and the built package
+/driver/windows/build/
+/driver/windows/package/

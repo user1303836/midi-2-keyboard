@@ -1,0 +1,18 @@
+<!-- Where the Windows SDK and Driver Kit come from.
+
+     With the kits installed on the machine (the WDK installer) nothing here applies. Without
+     them, build.ps1 fetches them as NuGet packages into the repository's git-ignored
+     .tools\wdk, and these imports point the build at that copy. Either way Visual Studio (or
+     its Build Tools) needs the "Windows Driver Kit" component, which provides the driver
+     toolsets. -->
+<Project>
+  <PropertyGroup>
+    <WdkPackageVersion>10.0.26100.6584</WdkPackageVersion>
+    <WdkPackages Condition="'$(WdkPackages)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\.tools\wdk\Microsoft.Windows.WDK.x64.$(WdkPackageVersion)')">$(MSBuildThisFileDirectory)..\..\.tools\wdk\</WdkPackages>
+  </PropertyGroup>
+  <ImportGroup Condition="'$(WdkPackages)' != ''">
+    <Import Project="$(WdkPackages)Microsoft.Windows.SDK.CPP.x64.$(WdkPackageVersion)\build\native\Microsoft.Windows.SDK.cpp.x64.props" />
+    <Import Project="$(WdkPackages)Microsoft.Windows.SDK.CPP.$(WdkPackageVersion)\build\native\Microsoft.Windows.SDK.cpp.props" />
+    <Import Project="$(WdkPackages)Microsoft.Windows.WDK.x64.$(WdkPackageVersion)\build\native\Microsoft.Windows.WDK.x64.props" />
+  </ImportGroup>
+</Project>

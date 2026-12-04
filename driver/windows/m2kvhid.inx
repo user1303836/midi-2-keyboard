@@ -1,0 +1,86 @@
+; MIDI 2 Keyboard virtual HID device (a UMDF 2 HID minidriver).
+;
+; The stack it builds: hidclass on top, mshidumdf.sys (Windows' own pass-through that lets a
+; user-mode driver be a HID minidriver) as the device's service, the UMDF reflector WUDFRd as
+; lower filter, and m2kvhid.dll in the driver host process.
+;
+; The services are spelled out here instead of pulled in with Include=MsHidUmdf.inf: that
+; file only exists from Windows 11 on, and this package also installs on Windows 10.
+;
+; DriverVer and $UMDFVERSION$ are filled in by the build (stampinf).
+
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider=%Provider%
+CatalogFile=m2kvhid.cat
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir=13
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+m2kvhid.dll=1
+
+[Manufacturer]
+%Provider%=Devices,NT$ARCH$.10.0...17763
+
+[Devices.NT$ARCH$.10.0...17763]
+%DeviceDesc%=M2KVhid,Root\M2KVirtualHid
+
+[M2KVhid.NT]
+CopyFiles=DriverCopy
+
+[M2KVhid.NT.hw]
+AddReg=M2KVhid_AddReg
+
+[M2KVhid.NT.Services]
+AddService=WUDFRd,0x000001f8,WUDFRD_ServiceInstall
+; Flag 0x2 makes mshidumdf the device's function driver.
+AddService=mshidumdf,0x000001fa,mshidumdf_ServiceInstall
+
+[M2KVhid_AddReg]
+; REG_MULTI_SZ, appended.
+HKR,,"LowerFilters",0x00010008,"WUDFRd"
+
+[mshidumdf_ServiceInstall]
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\mshidumdf.sys
+
+[WUDFRD_ServiceInstall]
+DisplayName=%WudfRdDisplayName%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\WUDFRd.sys
+
+[M2KVhid.NT.Wdf]
+UmdfService="m2kvhid",m2kvhid_Install
+UmdfServiceOrder=m2kvhid
+; hidclass is a kernel-mode client and sends requests without file objects and with
+; METHOD_NEITHER buffers; these four lines are what lets them reach a user-mode driver.
+UmdfKernelModeClientPolicy=AllowKernelModeClients
+UmdfFileObjectPolicy=AllowNullAndUnknownFileObjects
+UmdfMethodNeitherAction=Copy
+UmdfFsContextUsePolicy=CanUseFsContext2
+; An input device: its host process must not wait behind ordinary work.
+UmdfHostPriority=PriorityHigh
+
+[m2kvhid_Install]
+UmdfLibraryVersion=$UMDFVERSION$
+ServiceBinary="%13%\m2kvhid.dll"
+
+[DriverCopy]
+m2kvhid.dll
+
+[Strings]
+Provider="MIDI 2 Keyboard"
+Disk="MIDI 2 Keyboard virtual HID device"
+DeviceDesc="MIDI 2 Keyboard virtual keyboard and mouse"
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"
