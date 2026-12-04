@@ -9,7 +9,8 @@
 //! - **Hold engagements.** Keys of a held target go down in order and come up in reverse order,
 //!   `key_stagger_ms` apart; a release during the press sequence reverses from wherever it got.
 //! - **Typematic.** One global slot emulating keyboard auto-repeat for backends that do not
-//!   repeat injected keys: the most recently pressed non-modifier key of a `Hold` is pressed
+//!   repeat held keys themselves (SendInput, CGEvent; X11, uinput and the Windows driver do,
+//!   like a real keyboard): the most recently pressed non-modifier key of a `Hold` is pressed
 //!   again after `repeat_delay_ms`, then every `repeat_interval_ms`, until it is released or any
 //!   other key is pressed.
 
@@ -67,6 +68,7 @@ struct HoldProc {
     pressed: usize,
     /// Goal: pressing towards all keys down, or releasing towards none.
     engaged: bool,
+    /// The hold asks for auto-repeat (emulated only where the backend does not repeat).
     auto_repeat: bool,
     timer: Option<TimerId>,
 }
@@ -484,7 +486,10 @@ impl Cx {
                 proc.pressed += 1;
                 let more = proc.pressed < proc.keys.len();
                 let info = proc.info.clone();
-                let repeat = proc.auto_repeat && !key.is_modifier();
+                // Asked at each press: the backend may have changed since the hold began (the
+                // Windows driver repeats keys itself; SendInput, its fallback, does not).
+                let repeat =
+                    proc.auto_repeat && !key.is_modifier() && !self.out.repeats_held_keys();
                 self.press_key(&info, key);
                 if repeat {
                     self.typematic_start(owner, key);

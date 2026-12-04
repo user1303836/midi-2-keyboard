@@ -46,7 +46,7 @@ script lines (a time prefix is optional: +MS = after the previous line, @MS = si
 
 options:
   --json            print engine events as JSON
-  --repeats         the backend auto-repeats held keys by itself (like X11 / uinput)
+  --repeats         the backend auto-repeats held keys by itself (X11, uinput, the Windows driver)
   --fail <Key>      the backend rejects this key (repeatable), e.g. --fail F13
   --panic <Key>     the backend panics when this key goes down (tests recovery)
   --fail-up <Key>[:N]  the backend refuses the first N (default 1) releases of this key

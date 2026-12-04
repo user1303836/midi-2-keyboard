@@ -624,10 +624,7 @@ impl Cx {
         }
         let label = self.label(&target.hold_label);
         self.report_sent(info, label, |cx| match &target.what {
-            HoldWhat::Keys(keys) => {
-                let emulate = auto_repeat && !cx.out.repeats_held_keys();
-                cx.hold_keys(info, keys, emulate);
-            }
+            HoldWhat::Keys(keys) => cx.hold_keys(info, keys, auto_repeat),
             HoldWhat::Button(button) => cx.press_button(info, *button),
             HoldWhat::Layer(layer) => {
                 cx.layers.hold(layer);

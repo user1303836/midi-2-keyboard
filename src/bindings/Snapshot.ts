@@ -24,6 +24,12 @@ warnings: Array<string>,
  */
 backend_error: string, 
 /**
+ * Why keys go out another way than the settings ask for (Windows: the key mode Driver
+ * while the driver is not there, so Automatic instead); empty when they do not. Unlike
+ * `backend_error`, nothing is blocked.
+ */
+backend_notice: string, 
+/**
  * Keys the output backend of this platform/session cannot send.
  */
 unsupported_keys: Array<Key>, };

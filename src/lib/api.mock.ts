@@ -456,6 +456,7 @@ export function createMockBackend(): Backend {
         permissions: { can_inject: true, can_detect_foreground: true, hint: "" },
         warnings: [],
         backend_error: "",
+        backend_notice: "",
         unsupported_keys: ["BrightnessUp", "BrightnessDown", "Eject", "Power", "WakeUp", "NumpadEqual"],
       };
     },

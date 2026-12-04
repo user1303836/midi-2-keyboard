@@ -219,6 +219,9 @@ impl Printer {
             self.out("  output   DRY RUN: nothing is sent to the OS");
         } else if snapshot.backend_error.is_empty() {
             self.out(format_args!("  output   {}", snapshot.engine.backend));
+            if !snapshot.backend_notice.is_empty() {
+                self.out(format_args!("           {}", snapshot.backend_notice));
+            }
         } else {
             self.out(format_args!("  output   NOT WORKING: {}", snapshot.backend_error));
         }
@@ -264,7 +267,7 @@ impl Printer {
             RuntimeEvent::Outputs { outputs } => {
                 self.line(None, "OUT", format!("MIDI outputs: {}", output_list(&outputs)));
             }
-            RuntimeEvent::Permissions { permissions, backend_error, .. } => {
+            RuntimeEvent::Permissions { permissions, backend_error, backend_notice, .. } => {
                 let output = if permissions.can_inject { "works" } else { "blocked" };
                 let foreground =
                     if permissions.can_detect_foreground { "detected" } else { "not detectable" };
@@ -274,6 +277,9 @@ impl Printer {
                 }
                 if !backend_error.is_empty() {
                     text.push_str(&format!("; backend error: {backend_error}"));
+                }
+                if !backend_notice.is_empty() {
+                    text.push_str(&format!("; {backend_notice}"));
                 }
                 self.line(None, "PERM", text);
             }

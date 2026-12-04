@@ -44,6 +44,11 @@ pub struct Snapshot {
     pub warnings: Vec<String>,
     /// Why the output backend could not be created; empty when it is working.
     pub backend_error: String,
+    /// Why keys go out another way than the settings ask for (Windows: the key mode Driver
+    /// while the driver is not there, so Automatic instead); empty when they do not. Unlike
+    /// `backend_error`, nothing is blocked.
+    #[serde(default)]
+    pub backend_notice: String,
     /// Keys the output backend of this platform/session cannot send.
     #[serde(default)]
     pub unsupported_keys: Vec<Key>,
@@ -63,6 +68,8 @@ pub enum RuntimeEvent {
     Permissions {
         permissions: Permissions,
         backend_error: String,
+        #[serde(default)]
+        backend_notice: String,
         #[serde(default)]
         unsupported_keys: Vec<Key>,
     },

@@ -25,7 +25,7 @@ use m2k_midi::output::{
 };
 use m2k_midi::parser::encode;
 use m2k_output::platform::{self, Permissions};
-use m2k_output::{Injector, Key, NullInjector};
+use m2k_output::{Injector, InjectorOptions, Key, NullInjector, OutputError, WindowsKeyMode};
 
 use crate::app::{AppInfo, RuntimeEvent, Snapshot};
 use crate::engine::{Engine, EngineOptions, MidiSink};
@@ -106,6 +106,8 @@ struct Inner {
     thru_active: AtomicBool,
     permissions: Mutex<Permissions>,
     backend_error: Mutex<String>,
+    /// Set while the output goes out another way than the settings ask for (see [`Made`]).
+    backend_notice: Mutex<String>,
     /// Keys the current output backend cannot send (shown as unavailable in the UI).
     unsupported_keys: Mutex<Vec<Key>>,
     warnings: Mutex<Vec<String>>,
@@ -139,14 +141,45 @@ pub struct RuntimeOptions {
     pub dry_run: bool,
 }
 
-fn make_injector(config: &Config, dry_run: bool) -> (Box<dyn Injector>, String) {
+/// An output backend for a config, and what is wrong with it.
+struct Made {
+    injector: Box<dyn Injector>,
+    /// Why nothing reaches the OS (the injector is a [`NullInjector`]); empty when it works.
+    error: String,
+    /// Why the injector is not the one the settings ask for; empty when it is. On Windows, a key
+    /// mode that cannot start (the driver is not installed, ...) falls back to Automatic, and the
+    /// way asked for is tried again every [`PERMISSION_POLL`] until it works.
+    notice: String,
+}
+
+fn make_injector(config: &Config, dry_run: bool) -> Made {
+    let made = |injector, error, notice| Made { injector, error, notice };
     if dry_run {
-        return (Box::new(NullInjector), String::new());
+        return made(Box::new(NullInjector), String::new(), String::new());
     }
-    match m2k_output::create_injector(&config.settings.injector) {
-        Ok(injector) => (injector, String::new()),
-        Err(error) => (Box::new(NullInjector), error.to_string()),
+    let options = &config.settings.injector;
+    match m2k_output::create_injector(options) {
+        Ok(injector) => made(injector, String::new(), String::new()),
+        Err(error) if cfg!(windows) && options.windows_key_mode != WindowsKeyMode::Auto => {
+            let auto =
+                InjectorOptions { windows_key_mode: WindowsKeyMode::Auto, ..options.clone() };
+            match m2k_output::create_injector(&auto) {
+                Ok(injector) => made(injector, String::new(), fallback_notice(&error)),
+                Err(error) => made(Box::new(NullInjector), error.to_string(), String::new()),
+            }
+        }
+        Err(error) => made(Box::new(NullInjector), error.to_string(), String::new()),
     }
+}
+
+/// The notice for keys going out the Automatic way because the chosen one failed with `error`.
+fn fallback_notice(error: &OutputError) -> String {
+    let reason = match error {
+        OutputError::Unavailable(reason) => reason.trim().to_string(),
+        other => other.to_string(),
+    };
+    let stop = if reason.ends_with(['.', '!', '?']) { "" } else { "." };
+    format!("{reason}{stop} Keys are sent the Automatic way instead.")
 }
 
 /// The keys `injector` cannot send.
@@ -373,7 +406,8 @@ impl Runtime {
     ) -> Runtime {
         let loaded = store::load(path);
         let config = loaded.config;
-        let (injector, backend_error) = make_injector(&config, options.dry_run);
+        let Made { injector, error: backend_error, notice: backend_notice } =
+            make_injector(&config, options.dry_run);
         let unsupported = unsupported_keys(injector.as_ref());
 
         // MIDI output, started first so the engine's first lights go to real ports, with the
@@ -448,6 +482,7 @@ impl Runtime {
                 thru_active: AtomicBool::new(false),
                 permissions: Mutex::new(platform::permissions()),
                 backend_error: Mutex::new(backend_error),
+                backend_notice: Mutex::new(backend_notice),
                 unsupported_keys: Mutex::new(unsupported),
                 warnings: Mutex::new(loaded.warnings),
                 pending: Mutex::new(Pending::default()),
@@ -564,6 +599,7 @@ impl Runtime {
             permissions: lock(&inner.permissions).clone(),
             warnings: std::mem::take(&mut *lock(&inner.warnings)),
             backend_error: lock(&inner.backend_error).clone(),
+            backend_notice: lock(&inner.backend_notice).clone(),
             unsupported_keys: lock(&inner.unsupported_keys).clone(),
         }
     }
@@ -1110,23 +1146,41 @@ impl Inner {
     }
 
     fn rebuild_injector(&self, config: &Config) {
-        let (injector, error) = make_injector(config, self.dry_run);
+        self.install_injector(make_injector(config, self.dry_run));
+    }
+
+    /// Hands `made` to the engine (which first releases everything the old backend holds) and
+    /// publishes what changed. A notice that was not there before is also reported once as an
+    /// error, so the user hears of it wherever they are; while it stays, it is not repeated.
+    fn install_injector(&self, made: Made) {
+        let Made { injector, error, notice } = made;
         *lock(&self.unsupported_keys) = unsupported_keys(injector.as_ref());
         self.engine.set_injector(injector);
         *lock(&self.backend_error) = error;
+        let new_notice = {
+            let mut stored = lock(&self.backend_notice);
+            let new = stored.is_empty() && !notice.is_empty();
+            *stored = notice.clone();
+            new
+        };
         self.publish_permissions();
+        if new_notice {
+            self.emit_error(notice);
+        }
     }
 
     fn publish_permissions(&self) {
         self.emit(RuntimeEvent::Permissions {
             permissions: lock(&self.permissions).clone(),
             backend_error: lock(&self.backend_error).clone(),
+            backend_notice: lock(&self.backend_notice).clone(),
             unsupported_keys: lock(&self.unsupported_keys).clone(),
         });
     }
 
     /// Re-reads OS permissions; when something changed (the user granted access, a session
-    /// came up) retries the output backend.
+    /// came up) retries the output backend. While the output goes out another way than the
+    /// settings ask for, tries that way again.
     fn check_permissions(&self) {
         let current = platform::permissions();
         let changed = {
@@ -1136,18 +1190,42 @@ impl Inner {
             changed
         };
         let broken = !lock(&self.backend_error).is_empty();
+        let falling_back = !lock(&self.backend_notice).is_empty();
+        // A retry must not install an injector for settings that a config change is replacing.
+        let _applying = (broken || falling_back).then(|| lock(&self.applying));
         if broken {
             // No working backend yet: try again (the user may just have granted access).
             let config = lock(&self.config).clone();
-            let (injector, error) = make_injector(&config, self.dry_run);
-            if error.is_empty() {
-                *lock(&self.unsupported_keys) = unsupported_keys(injector.as_ref());
-                self.engine.set_injector(injector);
+            let made = make_injector(&config, self.dry_run);
+            if made.error.is_empty() {
+                self.install_injector(made);
+                return;
             }
-            let error_changed = *lock(&self.backend_error) != error;
-            *lock(&self.backend_error) = error;
+            let error_changed = *lock(&self.backend_error) != made.error;
+            *lock(&self.backend_error) = made.error;
             if error_changed || changed {
                 self.publish_permissions();
+            }
+        } else if falling_back {
+            // Only the way asked for: the fallback in use stays until that one works (every
+            // swap releases what is held).
+            let options = lock(&self.config).settings.injector.clone();
+            match m2k_output::create_injector(&options) {
+                Ok(injector) => self.install_injector(Made {
+                    injector,
+                    error: String::new(),
+                    notice: String::new(),
+                }),
+                Err(error) => {
+                    let notice = fallback_notice(&error);
+                    let notice_changed = *lock(&self.backend_notice) != notice;
+                    if notice_changed {
+                        *lock(&self.backend_notice) = notice;
+                    }
+                    if notice_changed || changed {
+                        self.publish_permissions();
+                    }
+                }
             }
         } else if changed {
             self.publish_permissions();
