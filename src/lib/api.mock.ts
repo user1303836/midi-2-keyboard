@@ -3,6 +3,9 @@
 // rows), so the interface can be worked on in a plain browser tab. It never sends real input.
 
 import type { Config } from "@/bindings/Config";
+import type { DriverOutcome } from "@/bindings/DriverOutcome";
+import type { DriverResult } from "@/bindings/DriverResult";
+import type { DriverStatus } from "@/bindings/DriverStatus";
 import type { EngineEvent } from "@/bindings/EngineEvent";
 import type { EngineStatus } from "@/bindings/EngineStatus";
 import type { Mapping } from "@/bindings/Mapping";
@@ -18,6 +21,84 @@ import { isEmptyAction, shuttleAt } from "./model";
 import { download } from "./utils";
 
 const STORAGE_KEY = "m2k.mock.config";
+const DRIVER_KEY = "m2k.mock.driver";
+
+// The Windows driver, imitated: `?driver=not_installed|ready|update|incompatible|failed|problem|
+// restart_needed|unsupported|absent` (absent: not part of this build) sets where it stands, and `?driver-install=` /
+// `?driver-remove=` `ok|restart|cancel|fail` what the next install or removal comes to. The state
+// is kept in localStorage, so a reload keeps an install; `__m2k.driver(state)` changes it from a
+// script (Settings asks again when it opens).
+type MockDriver =
+  | "not_installed"
+  | "ready"
+  | "update"
+  | "incompatible"
+  | "failed"
+  | "problem"
+  | "restart_needed"
+  | "unsupported"
+  | "absent";
+const MOCK_DRIVERS: MockDriver[] = [
+  "not_installed",
+  "ready",
+  "update",
+  "incompatible",
+  "failed",
+  "problem",
+  "restart_needed",
+  "unsupported",
+  "absent",
+];
+
+function loadDriver(): MockDriver {
+  const param = new URLSearchParams(location.search).get("driver") as MockDriver | null;
+  if (param && MOCK_DRIVERS.includes(param)) {
+    localStorage.setItem(DRIVER_KEY, param);
+    return param;
+  }
+  const saved = localStorage.getItem(DRIVER_KEY) as MockDriver | null;
+  return saved && MOCK_DRIVERS.includes(saved) ? saved : "not_installed";
+}
+
+function driverStatus(driver: MockDriver): DriverStatus {
+  const installed = (version: string) => ({ installed_version: version });
+  const status = (state: DriverStatus["driver"], extra?: Partial<DriverStatus>): DriverStatus => ({
+    driver: state,
+    packaged: true,
+    restart_needed: false,
+    installed_version: "",
+    bundled_version: "1.0.1.0",
+    update_available: false,
+    problem: "",
+    ...extra,
+  });
+  switch (driver) {
+    case "absent":
+      return status({ state: "not_installed" }, { packaged: false, bundled_version: "" });
+    case "ready":
+      return status({ state: "ready", version: 1 }, installed("1.0.1.0"));
+    case "update":
+      return status({ state: "ready", version: 1 }, { ...installed("1.0.0.0"), update_available: true });
+    case "incompatible":
+      return status({ state: "incompatible", version: 0, expected: 1 }, installed("0.9.0.0"));
+    case "failed":
+      return status(
+        { state: "failed", error: "The device does not answer (the INFO feature report could not be read)." },
+        installed("1.0.1.0"),
+      );
+    case "problem":
+      // Windows lists the device, but it does not start: the probe finds no driver.
+      return status(
+        { state: "not_installed" },
+        { ...installed("1.0.1.0"), problem: "Windows cannot verify the digital signature of the driver (code 52)." },
+      );
+    case "restart_needed":
+      // The probe sees no driver yet; Windows must restart to finish the install.
+      return status({ state: "not_installed" }, { restart_needed: true });
+    default:
+      return status({ state: driver });
+  }
+}
 
 function sampleConfig(): Config {
   const keys = (...k: string[]) => ({ type: "keys" as const, keys: k as never[], tap_ms: null });
@@ -435,9 +516,54 @@ export function createMockBackend(): Backend {
     emit([{ type: "midi", time_us: now(), device, message, derived: [], mappings: matched }, ...fired]);
   };
 
+  let driver = loadDriver();
+  // Like the engine: the driver's backend while the mode is "driver" and it answers, SendInput
+  // ("mock" here) otherwise.
+  const syncBackend = () => {
+    const name = config.settings.injector.windows_key_mode === "driver" && (driver === "ready" || driver === "update")
+        ? "windows-driver"
+        : "mock";
+    if (status.backend === name) return;
+    status.backend = name;
+    emitStatus();
+  };
+  syncBackend();
+  const setDriver = (next: MockDriver) => {
+    driver = next;
+    localStorage.setItem(DRIVER_KEY, next);
+    // The runtime looks for the driver every 2 s while it falls back.
+    setTimeout(syncBackend, 1500);
+  };
+  // What the next install or removal comes to (`?driver-install=`, `?driver-remove=`).
+  const driverTask = async (
+    task: "install" | "remove",
+    succeed: () => { next: MockDriver; outcome: DriverOutcome },
+  ): Promise<DriverResult> => {
+    const how = new URLSearchParams(location.search).get(`driver-${task}`) ?? "ok";
+    await new Promise((resolve) => setTimeout(resolve, how === "cancel" ? 600 : 1400));
+    if (how === "cancel") return { status: driverStatus(driver), outcome: null, cancelled: true, error: "" };
+    if (how === "fail") {
+      const error =
+        task === "install"
+          ? "Windows did not start the driver: it does not trust its publisher on this computer (problem code 52)."
+          : "Windows could not remove the driver: the device is in use. Restart Windows and try again.";
+      return { status: driverStatus(driver), outcome: null, cancelled: false, error };
+    }
+    const { next, outcome } = succeed();
+    const restart = how === "restart";
+    setDriver(restart && task === "install" ? "restart_needed" : next);
+    return {
+      status: driverStatus(driver),
+      outcome: restart ? { ...outcome, restart_needed: true, message: `${outcome.message.slice(0, -1)}. Restart Windows to finish.` } : outcome,
+      cancelled: false,
+      error: "",
+    };
+  };
+
   // Lets scripts and the browser console play MIDI into the mock: __m2k.send("Dev", [0x90, 60, 100]).
   (window as unknown as Record<string, unknown>).__m2k = {
     send: (device: string, bytes: number[]) => split(bytes).forEach((message) => handle(device, parse(message))),
+    driver: (next: MockDriver) => setDriver(next),
   };
 
   return {
@@ -462,6 +588,7 @@ export function createMockBackend(): Backend {
     },
     async saveConfig(next) {
       config = next;
+      syncBackend();
       stopShuttles();
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       if (status.selected_profile !== next.selected_profile) {
@@ -536,6 +663,29 @@ export function createMockBackend(): Backend {
       return normalizeProfiles(JSON.parse(text));
     },
     async restartAsAdmin() {},
+    async driverStatus() {
+      return driverStatus(driver);
+    },
+    async installDriver(force) {
+      return driverTask("install", () => ({
+        next: "ready",
+        outcome:
+          driver === "incompatible" || driver === "update" || (driver !== "not_installed" && force)
+            ? { change: "updated", restart_needed: false, message: "The driver is updated." }
+            : driver === "ready" && !force
+              ? { change: "already_current", restart_needed: false, message: "The driver is already up to date." }
+              : { change: "installed", restart_needed: false, message: "The driver is installed." },
+      }));
+    },
+    async removeDriver() {
+      return driverTask("remove", () => ({
+        next: "not_installed",
+        outcome:
+          driver === "not_installed"
+            ? { change: "not_installed", restart_needed: false, message: "The driver was not installed." }
+            : { change: "removed", restart_needed: false, message: "The driver is removed." },
+      }));
+    },
     async quit() {},
     async subscribe(listener) {
       listeners.add(listener);

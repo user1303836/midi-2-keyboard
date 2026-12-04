@@ -77,9 +77,16 @@ hardware.
 device disconnect, config change and exit, and before the computer sleeps or the screen locks
 (Windows, and Linux through logind); a key release the system refuses is retried until it goes
 through. Should the app itself fail, it lets go of every key on the way out and says so at the
-next start. (A macro that is already playing finishes across a profile switch, and releases
-what it pressed at its end.) By default no keys or mouse input are sent while the app's own
-window has focus (MIDI still is), so a mapping cannot type into (or close) the editor.
+next start; keys sent through the [driver](#sending-keys-through-the-driver-windows) are let go by
+the driver itself within two seconds when the app is gone. (A macro that is already playing
+finishes across a profile switch, and releases what it pressed at its end.) By default no keys or
+mouse input are sent while the app's own window has focus (MIDI still is), so a mapping cannot
+type into (or close) the editor.
+
+**A keyboard and mouse of its own (Windows)** — keys and mouse input can go through the app's
+own driver, a HID keyboard and mouse that Windows lists among its devices: it reaches programs
+that run as administrator and sends keys the usual way cannot (brightness, power, …). See
+[Sending keys through the driver](#sending-keys-through-the-driver-windows).
 
 **Light on the machine** — the engine is native code on its own thread (tens of microseconds
 from MIDI message to key event, 0% CPU when idle). Closing the window keeps the mappings running
@@ -193,13 +200,58 @@ devices*, or `M2K_NO_MIDI_OUT`, stops it like any other MIDI the app sends. When
 missing, switched off or cannot be opened, the app says so once, not per message, and carries
 on by itself when it is there again.
 
+### Sending keys through the driver (Windows)
+
+Keys and mouse input normally reach other programs the way Windows offers programs for that
+(`SendInput`). They can also go through MIDI 2 Keyboard's own driver: a virtual HID keyboard and
+mouse that Windows lists among its devices, so what the app sends arrives as input from a
+keyboard and a mouse, like ones that are plugged in.
+
+To install it, open Settings → *How keys are sent* and click *Install driver* under *Through the
+MIDI 2 Keyboard driver*. Windows asks for permission (and, the first time, may ask whether to
+install the device software: answer *Install*); from then on keys go through the driver.
+*Remove driver…* in the same place takes it away again (Windows asks once more), and keys go
+the Automatic way.
+
+What is different through the driver:
+
+- It reaches programs that run as administrator without running this app as administrator: keys,
+  mouse buttons, scrolling and pointer movement.
+- It sends the keys the usual way cannot: brightness, fast forward and rewind, eject, power, wake
+  up.
+- A held key repeats like a held key on a real keyboard, at the speed set in Windows' keyboard
+  settings; *Held-key repeat* in Settings applies to the other ways only.
+- Numpad keys follow NumLock, like a real keypad (the Automatic way always types digits).
+- Typing text and moving the pointer to a place on the screen still go the usual way, and so
+  still need the app to run as administrator to reach such programs.
+- As before, nothing is sent while the screen is locked or a Windows permission prompt is open.
+
+While the setting says *driver* but the driver cannot take the keys (not installed, not
+answering, from another version of the app, or waiting for Windows to restart), keys go the
+Automatic way and Settings says why; the app switches to the driver by itself within a few
+seconds once it answers. If the driver goes away while the app runs (removed, disabled,
+updated), the app carries on the Automatic way, and goes back to the driver when it is there
+again.
+
+Nothing stays pressed because of the driver: while anything is held through it, the app checks
+in with it twice a second, and when the app stops doing so (it crashed, or was ended), the
+driver lets go of every key and button by itself within two seconds.
+
+Once installed, the driver's keyboard and mouse are open to every program that runs under your
+account, not only to MIDI 2 Keyboard: any of them can send keys and mouse input through it, and
+that input reaches whatever a real keyboard and mouse reach, including the lock screen, Windows'
+permission prompts and programs that run as administrator. MIDI 2 Keyboard itself sends nothing
+while the screen is locked or a permission prompt is open. *Remove driver…* takes all of this
+away again.
+
 Good to know:
 
-- **Windows:** most MIDI drivers allow only one program to open a device at a time. If your DAW has
-  the controller open, this app cannot open it (and vice versa) — it will say so and keep retrying.
-  To control windows that run as administrator, run this app as administrator too (Settings
-  offers to restart it that way). A controller keeps its name, and with it its mappings, when
-  you move it to another USB port.
+- **Windows:** most MIDI drivers allow only one program to open a device at a time. If your DAW
+  has the controller open, this app cannot open it (and vice versa) — it will say so and keep
+  retrying. To control windows that run as administrator, run this app as administrator too
+  (Settings offers to restart it that way), or send keys [through the
+  driver](#sending-keys-through-the-driver-windows). A controller keeps its name, and with it its
+  mappings, when you move it to another USB port.
 - **macOS:** the app needs the *Accessibility* permission to send keys
   (System Settings → Privacy & Security → Accessibility). It asks on first use.
 - **Linux:** on X11 it works out of the box. On Wayland it needs access to `/dev/uinput`: the deb
@@ -278,13 +330,15 @@ Shorthands:
 - **Turning a knob fires far too often.** A turn sends dozens of messages. Take the editor's offer
   *Limit to once per 500 ms* (or set any *Rate limit*), or use *Up / Down* with a larger step.
 - **Keys do not reach a game, or a program run as administrator.** Windows keeps input from
-  ordinary programs out of programs that run as administrator; the app says so and offers
-  *Restart as administrator* (also in Settings). Some games ignore very short taps: set *Key tap
-  length* in Settings to 40–60 ms.
+  ordinary programs out of programs that run as administrator; the app says so and offers *Restart
+  as administrator* (also in Settings). Keys sent [through the
+  driver](#sending-keys-through-the-driver-windows) reach such programs without that. Some games
+  ignore very short taps: set *Key tap length* in Settings to 40–60 ms.
 - **A key seems stuck.** Click *release* next to "holding …" in the status bar, or *Release all
   keys* in the tray menu; pausing releases everything too. If the app fails, it releases what it
   holds on the way out and says so at the next start (details in `crash.log` next to the config
-  file). If it was killed outright, press and release that key on the keyboard.
+  file). If it was killed outright, press and release that key on the keyboard (keys held through
+  the driver are let go by the driver within two seconds).
 - **The controller is silent after the computer slept.** On Windows, and on Linux through
   logind, the app releases what it holds before sleep and lock, and reopens its MIDI devices after
   waking and unlocking (on Windows also after switching back to your user). On macOS, or if it
@@ -316,6 +370,30 @@ npm run tauri dev        # run the desktop app in development mode
 npm run tauri build      # build a release bundle into target/release/bundle
 ```
 
+The [driver](#sending-keys-through-the-driver-windows) (Windows) is a separate build, in C with
+the Windows Driver Kit. It needs Visual Studio 2022 or its Build Tools with the C++ workload and
+the "Windows Driver Kit" component (Build Tools component
+`Component.Microsoft.Windows.DriverKit.BuildTools`); the Windows SDK and Driver Kit themselves are
+taken from an installed WDK, or fetched once as NuGet packages into the git-ignored `.tools\wdk`
+(about 1.5 GB, no administrator rights needed).
+
+```powershell
+powershell -File driver\windows\build.ps1                  # build, sign with a development certificate
+powershell -File driver\windows\build.ps1 -Sign none       # build, leave it unsigned
+powershell -File driver\windows\build.ps1 -Thumbprint <t>  # build, sign with that certificate
+```
+
+The package lands in `driver\windows\package\`. The development certificate is self-signed and
+created on first use; a package signed with it installs only on machines that trust it, and
+installing it makes the machine trust this certificate (the install adds `m2kvhid.cer` from the
+package), whose key stays on the machine that built it: for your own machine only. When the
+package is there, `npm run tauri build` puts it into the app as its `driver` resource; without it
+the app is built without the driver and says so in Settings. An unsigned package is left out
+(Windows would refuse to install it) unless `M2K_BUNDLE_UNSIGNED_DRIVER=1` is set, and a release
+build leaves out one signed with the development certificate unless `M2K_BUNDLE_DEV_DRIVER=1` is
+set: do that only for a build you install on your own machine, never for one you hand out.
+`npm run tauri dev` takes the package as it is.
+
 A release built this way does not carry your home directory: Rust keeps the source path of every
 dependency inside the program, and the build script rewrites those to start at `~` (set
 `M2K_KEEP_PATHS=1` to leave them as they are). A plain `cargo build --release` does not do this.
@@ -333,6 +411,8 @@ m2k outputs                                   # list MIDI output ports (opens no
 m2k send <port> <hex bytes>...                # send MIDI to an output once, e.g. B0 07 64
 m2k run [--config file] [--dry-run]           # run a config without the UI (dry run sends nothing)
 m2k simulate config.json script.txt           # replay scripted MIDI and print what would be sent
+m2k driver status [package dir]               # the Windows driver: devices, versions, problems
+m2k driver install [dir] [--force] | remove   # (from a command prompt run as administrator)
 ```
 
 ## How it is put together
@@ -343,6 +423,7 @@ crates/m2k-output   key model and OS input injection (SendInput / CGEvent / uinp
 crates/m2k-core     config model, persistence, the engine, the application runtime
 crates/m2k-cli      headless tools (devices, monitor, outputs, send, run, simulate)
 src-tauri           the desktop shell (Tauri v2): commands, tray, autostart, single instance
+driver/windows      the virtual HID keyboard and mouse driver (UMDF 2) and its contract (protocol.h)
 src                 the UI (React + TypeScript)
 ```
 

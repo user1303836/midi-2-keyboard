@@ -4,6 +4,8 @@
 
 import type { Action } from "@/bindings/Action";
 import type { Config } from "@/bindings/Config";
+import type { DriverResult } from "@/bindings/DriverResult";
+import type { DriverStatus } from "@/bindings/DriverStatus";
 import type { ForegroundApp } from "@/bindings/ForegroundApp";
 import type { Profile } from "@/bindings/Profile";
 import type { RuntimeEvent } from "@/bindings/RuntimeEvent";
@@ -39,6 +41,16 @@ export interface Backend {
   parseProfiles(text: string): Promise<Profile[]>;
   /** Windows: restart the app with administrator rights (shows the UAC prompt). */
   restartAsAdmin(): Promise<void>;
+  /** Windows: the virtual HID driver's state, and whether this build carries it. */
+  driverStatus(): Promise<DriverStatus>;
+  /**
+   * Windows: installs or updates the driver (a one-off elevated helper: the UAC prompt).
+   * `force` installs it again even when Windows has the same version (a driver that does not
+   * answer).
+   */
+  installDriver(force: boolean): Promise<DriverResult>;
+  /** Windows: removes the driver (the UAC prompt). */
+  removeDriver(): Promise<DriverResult>;
   quit(): Promise<void>;
   subscribe(listener: (event: RuntimeEvent) => void): Promise<() => void>;
 }
@@ -63,6 +75,9 @@ async function createTauriBackend(): Promise<Backend> {
     importProfiles: () => invoke<Profile[] | null>("import_profiles"),
     parseProfiles: (text) => invoke<Profile[]>("parse_profile_text", { text }),
     restartAsAdmin: () => invoke("restart_as_admin"),
+    driverStatus: () => invoke<DriverStatus>("driver_status"),
+    installDriver: (force) => invoke<DriverResult>("driver_install", { force }),
+    removeDriver: () => invoke<DriverResult>("driver_remove"),
     quit: () => invoke("quit"),
     subscribe: async (listener) => {
       const unlisten = await listen<RuntimeEvent>("m2k:event", (event) => listener(event.payload));

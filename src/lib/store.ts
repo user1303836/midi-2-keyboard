@@ -7,6 +7,8 @@ import { create } from "zustand";
 import type { AppInfo } from "@/bindings/AppInfo";
 import type { Config } from "@/bindings/Config";
 import type { DeviceConfig } from "@/bindings/DeviceConfig";
+import type { DriverResult } from "@/bindings/DriverResult";
+import type { DriverStatus } from "@/bindings/DriverStatus";
 import type { EngineStatus } from "@/bindings/EngineStatus";
 import type { Key } from "@/bindings/Key";
 import type { Mapping } from "@/bindings/Mapping";
@@ -53,8 +55,19 @@ interface State {
   outputs: PortStatus[];
   permissions: Permissions;
   backendError: string;
+  /**
+   * Output works, but not the way the settings ask: the driver key mode fell back to Automatic,
+   * and why (the runtime tries again by itself). Empty when there is nothing to say.
+   */
+  backendNotice: string;
   /** Keys the output backend on this system cannot send. */
   unsupportedKeys: Key[];
+  /** Windows: the virtual HID driver (null until asked, see `refreshDriver`). */
+  driver: DriverStatus | null;
+  /** An install or a removal of the driver is underway. */
+  driverBusy: "installing" | "removing" | null;
+  /** What the last install or removal came to, shown by the driver's card. */
+  driverNote: { kind: "info" | "success" | "warning"; text: string } | null;
 
   past: Config[];
   future: Config[];
@@ -298,6 +311,7 @@ export const useApp = create<State>((set, get) => {
         set({
           permissions: event.permissions,
           backendError: event.backend_error,
+          backendNotice: event.backend_notice ?? "",
           unsupportedKeys: event.unsupported_keys ?? [],
         });
         break;
@@ -369,7 +383,11 @@ export const useApp = create<State>((set, get) => {
     outputs: [],
     permissions: { can_inject: true, can_detect_foreground: true, hint: "" },
     backendError: "",
+    backendNotice: "",
     unsupportedKeys: [],
+    driver: null,
+    driverBusy: null,
+    driverNote: null,
     past: [],
     future: [],
     saving: false,
@@ -404,6 +422,7 @@ export const useApp = create<State>((set, get) => {
           outputs: snapshot.outputs ?? [],
           permissions: snapshot.permissions,
           backendError: snapshot.backend_error,
+          backendNotice: snapshot.backend_notice ?? "",
           unsupportedKeys: snapshot.unsupported_keys ?? [],
           viewProfileId: snapshot.config.selected_profile ?? snapshot.config.profiles[0]?.id ?? null,
         });
@@ -918,6 +937,65 @@ export async function restartAsAdmin(): Promise<void> {
     await (await api()).restartAsAdmin();
   } catch (error) {
     useApp.getState().toast(String(error), { kind: "warning" });
+  }
+}
+
+/** Asks the backend where the Windows driver stands (Settings shows it). */
+export async function refreshDriver(): Promise<void> {
+  try {
+    const driver = await (await api()).driverStatus();
+    useApp.setState({ driver });
+  } catch (error) {
+    useApp.setState({ driverNote: { kind: "warning", text: String(error) } });
+  }
+}
+
+/**
+ * Installs (or updates) the driver through an elevated helper: Windows asks for permission. Once
+ * it is there, keys go through it: the key mode switches to the driver.
+ */
+export function installDriver(force = false): Promise<void> {
+  return driverTask("installing", (backend) => backend.installDriver(force), () => setKeyMode("driver"));
+}
+
+/** Removes the driver (Windows asks for permission); keys then go the Automatic way again. */
+export function removeDriver(): Promise<void> {
+  return driverTask(
+    "removing",
+    (backend) => backend.removeDriver(),
+    () => {
+      if (useApp.getState().config.settings.injector.windows_key_mode === "driver") setKeyMode("auto");
+    },
+  );
+}
+
+function setKeyMode(mode: Settings["injector"]["windows_key_mode"]): void {
+  useApp.getState().updateSettings((s) => ({ ...s, injector: { ...s.injector, windows_key_mode: mode } }));
+}
+
+async function driverTask(
+  busy: "installing" | "removing",
+  run: (backend: Backend) => Promise<DriverResult>,
+  done: () => void,
+): Promise<void> {
+  if (useApp.getState().driverBusy) return;
+  useApp.setState({ driverBusy: busy, driverNote: null });
+  try {
+    const result = await run(await api());
+    let note: State["driverNote"] = null;
+    if (result.cancelled) {
+      note = { kind: "info", text: "Windows did not get permission, so nothing changed." };
+    } else if (result.error) {
+      note = { kind: "warning", text: result.error };
+    } else if (result.outcome) {
+      note = { kind: result.outcome.restart_needed ? "warning" : "success", text: result.outcome.message };
+      done();
+    }
+    useApp.setState({ driver: result.status, driverNote: note });
+  } catch (error) {
+    useApp.setState({ driverNote: { kind: "warning", text: String(error) } });
+  } finally {
+    useApp.setState({ driverBusy: null });
   }
 }
 

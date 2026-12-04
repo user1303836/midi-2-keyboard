@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 import { KeyComboInput } from "../editor/KeyComboInput";
 import { AppPicker } from "./AppPicker";
+import { driverReady, KeyModeSetting } from "./KeyMode";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -35,10 +36,13 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const permissions = useApp((state) => state.permissions);
   const backendError = useApp((state) => state.backendError);
   const backendName = useApp((state) => state.engine.backend);
+  const driver = useApp((state) => state.driver);
   const updateSettings = useApp((state) => state.updateSettings);
   const set = <K extends keyof Settings>(key: K, value: Settings[K], coalesce?: string) =>
     updateSettings((s) => ({ ...s, [key]: value }), coalesce);
   const mod = info.platform === "macos" ? "⌘" : "Ctrl";
+  // Keys go through the Windows driver (it reaches elevated windows, and Windows repeats held keys).
+  const viaDriver = info.platform === "windows" && settings.injector.windows_key_mode === "driver" && driverReady(driver);
   // Why the last shortcut pressed for "Pause from anywhere" was not taken.
   const [hotkeyProblem, setHotkeyProblem] = useState<string | null>(null);
 
@@ -135,7 +139,14 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         <Option title="Delay between keys of a shortcut" description="Pause between modifier and key events. Raise it if an app misses shortcuts (remote desktops, VMs).">
           <NumberInput aria-label="Delay between keys" suffix="ms" className="w-[88px]" min={0} max={1000} value={settings.key_stagger_ms} onChange={(v) => set("key_stagger_ms", v, "stagger")} />
         </Option>
-        <Option title="Held-key repeat" description="For Hold mappings with auto-repeat: delay before repeating, then the interval between repeats.">
+        <Option
+          title="Held-key repeat"
+          description={
+            viaDriver
+              ? "Not used while keys go through the driver: Windows repeats a held key itself, like a real keyboard, at the speed set in its keyboard settings."
+              : "For Hold mappings with auto-repeat: delay before repeating, then the interval between repeats."
+          }
+        >
           <div className="flex items-center gap-1.5 text-sm text-fg-muted">
             after
             <NumberInput aria-label="Repeat delay" suffix="ms" className="w-[88px]" min={50} max={10000} value={settings.repeat_delay_ms} onChange={(v) => set("repeat_delay_ms", v, "rdelay")} />
@@ -146,37 +157,16 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       </Group>
 
       <Group title="Output">
-        {info.platform === "windows" && (
-          <Option
-            title="How keys are sent"
-            description={
-              settings.injector.windows_key_mode === "scan_code"
-                ? "Scan codes only: for games that read the keyboard directly and ignore normal input. Numpad keys act as navigation keys in this mode. Use Automatic unless something does not react."
-                : settings.injector.windows_key_mode === "virtual_key"
-                  ? "Virtual keys only: for the rare program that mishandles scan codes. Use Automatic unless something does not react."
-                  : "Automatic works for normal applications and most games. Change it only if a particular game or program does not react."
-            }
-          >
-            <Select
-              aria-label="Windows key mode"
-              className="w-[170px]"
-              value={settings.injector.windows_key_mode}
-              options={[
-                { value: "auto", label: "Automatic" },
-                { value: "scan_code", label: "Scan codes" },
-                { value: "virtual_key", label: "Virtual keys" },
-              ]}
-              onChange={(mode) => set("injector", { ...settings.injector, windows_key_mode: mode })}
-            />
-          </Option>
-        )}
+        {info.platform === "windows" && <KeyModeSetting />}
         {info.platform === "windows" && (
           <Option
             title="Administrator rights"
             description={
               info.elevated
                 ? "Running as administrator: programs that run as administrator can be controlled too."
-                : "Windows keeps input from ordinary programs out of programs that run as administrator (some games, installers, system tools). To control those, restart MIDI 2 Keyboard as administrator."
+                : viaDriver
+                  ? "Through the driver, keys, mouse buttons, scrolling and pointer movement reach programs that run as administrator without it. Typing text and moving the pointer to a place on the screen still need it there."
+                  : "Windows keeps input from ordinary programs out of programs that run as administrator (some games, installers, system tools). To control those, restart MIDI 2 Keyboard as administrator."
             }
           >
             {info.elevated ? (
