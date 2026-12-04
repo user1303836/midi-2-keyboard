@@ -47,7 +47,8 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     SetupUninstallOEMInfW, UpdateDriverForPlugAndPlayDevicesW,
 };
 use windows_sys::Win32::Devices::Properties::{
-    DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverVersion, DEVPROPTYPE,
+    DEVPKEY_Device_DriverDate, DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_DriverVersion,
+    DEVPROP_TYPE_FILETIME, DEVPROPTYPE,
 };
 use windows_sys::Win32::Foundation::{
     DEVPROPKEY, ERROR_ACCESS_DENIED, ERROR_AUTHENTICODE_DISALLOWED,
@@ -73,7 +74,7 @@ use windows_sys::core::GUID;
 
 use crate::platform::{
     DRIVER_HARDWARE_ID, DRIVER_INF, DriverChange, DriverDevice, DriverInstallation, DriverOutcome,
-    DriverPackage,
+    DriverPackage, DriverVersion, inf_driver_version, inf_text,
 };
 
 /// The friendly name an install gives the package's certificate in the machine's stores, and
@@ -231,6 +232,7 @@ pub(crate) fn installation() -> DriverInstallation {
                     instance_id: device.instance_id,
                     inf: device.inf,
                     version: device.version,
+                    date: device.date,
                 })
                 .collect()
         })
@@ -290,6 +292,8 @@ struct Device {
     state: Option<(u32, u32)>,
     inf: String,
     version: String,
+    /// The installed driver's date, `MM/DD/YYYY`.
+    date: String,
 }
 
 impl Device {
@@ -348,6 +352,7 @@ impl DeviceSet {
                 state: there.then_some((status, problem)),
                 inf: self.property(&data, &DEVPKEY_Device_DriverInfPath),
                 version: self.property(&data, &DEVPKEY_Device_DriverVersion),
+                date: self.date(&data, &DEVPKEY_Device_DriverDate),
             });
         }
         found
@@ -402,6 +407,33 @@ impl DeviceSet {
             }
         });
         from_wide(&buffer)
+    }
+
+    /// A date property of the device as `MM/DD/YYYY` (how INF files write dates); empty when it
+    /// has none. Windows keeps the INF's date as a FILETIME of that day's midnight, unshifted.
+    fn date(&self, data: &SP_DEVINFO_DATA, key: &DEVPROPKEY) -> String {
+        let mut filetime = [0u8; 8];
+        let mut kind: DEVPROPTYPE = 0;
+        // SAFETY: the buffer holds 8 bytes, a FILETIME.
+        let ok = unsafe {
+            SetupDiGetDevicePropertyW(
+                self.0,
+                data,
+                key,
+                &mut kind,
+                filetime.as_mut_ptr(),
+                8,
+                null_mut(),
+                0,
+            )
+        } != 0;
+        if !ok || kind != DEVPROP_TYPE_FILETIME {
+            return String::new();
+        }
+        // 100 ns ticks since 1601-01-01; 134774 days from there to 1970-01-01.
+        let days = (u64::from_le_bytes(filetime) / 864_000_000_000) as i64 - 134_774;
+        let (year, month, day) = civil_from_days(days);
+        format!("{month:02}/{day:02}/{year:04}")
     }
 
     /// Removes the device (and its children). `Ok(true)`: Windows needs a restart to finish.
@@ -500,6 +532,20 @@ impl Created {
     }
 }
 
+/// The calendar date `days` after 1970-01-01 (Howard Hinnant's `civil_from_days`).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
 fn devinfo_data() -> SP_DEVINFO_DATA {
     SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() }
 }
@@ -545,7 +591,7 @@ fn packages() -> Vec<DriverPackage> {
         let Ok(bytes) = std::fs::read(entry.path()) else { continue };
         let text = inf_text(&bytes);
         if text.to_ascii_lowercase().contains(&id) {
-            let (version, date) = driver_version(&text);
+            let DriverVersion { version, date } = inf_driver_version(&text).unwrap_or_default();
             found.push(DriverPackage { inf: name, version, date });
         }
     }
@@ -568,31 +614,6 @@ fn prune(devices: &[Device]) {
             log::debug!("left {} in the driver store: {:#x}", package.inf, last_error());
         }
     }
-}
-
-/// An INF file's text: UTF-16 with a byte order mark, otherwise UTF-8 or ANSI (read as UTF-8,
-/// which keeps the ASCII that matters here).
-fn inf_text(bytes: &[u8]) -> String {
-    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        let units: Vec<u16> =
-            rest.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
-        return String::from_utf16_lossy(&units);
-    }
-    String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)).into_owned()
-}
-
-/// `DriverVer = 12/04/2026,1.0.0.0` → (`1.0.0.0`, `12/04/2026`).
-fn driver_version(text: &str) -> (String, String) {
-    for line in text.lines() {
-        let line = line.split(';').next().unwrap_or_default();
-        let Some((key, value)) = line.split_once('=') else { continue };
-        if !key.trim().eq_ignore_ascii_case("DriverVer") {
-            continue;
-        }
-        let (date, version) = value.split_once(',').unwrap_or((value, ""));
-        return (version.trim().to_string(), date.trim().to_string());
-    }
-    (String::new(), String::new())
 }
 
 // ----- the certificate -----

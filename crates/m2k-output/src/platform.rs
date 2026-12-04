@@ -204,6 +204,91 @@ pub struct DriverDevice {
     pub inf: String,
     /// The installed driver's version; empty when none.
     pub version: String,
+    /// The installed driver's date (`MM/DD/YYYY`); empty when none.
+    pub date: String,
+}
+
+impl DriverDevice {
+    /// The installed driver's version and date, to compare with [`driver_package_version`];
+    /// `None` when the device has no driver.
+    pub fn driver_version(&self) -> Option<DriverVersion> {
+        (!self.version.is_empty())
+            .then(|| DriverVersion { version: self.version.clone(), date: self.date.clone() })
+    }
+}
+
+/// A driver's `DriverVer`, which is what Windows ranks drivers for the same device by: the date
+/// first, then the version number.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+pub struct DriverVersion {
+    /// E.g. `1.0.0.0`.
+    pub version: String,
+    /// `MM/DD/YYYY`, as INF files write it.
+    pub date: String,
+}
+
+impl DriverVersion {
+    /// Whether Windows takes a driver of this version over one of `other`: a later date, or the
+    /// same date and a higher version. [`install_driver`] (without `force`) leaves exactly this
+    /// decision to Windows, so "an update is available" and what an install then does agree.
+    /// Parts that do not parse count as 0.
+    pub fn is_newer_than(&self, other: &DriverVersion) -> bool {
+        (date_key(&self.date), version_key(&self.version))
+            > (date_key(&other.date), version_key(&other.version))
+    }
+}
+
+/// `MM/DD/YYYY` → (year, month, day).
+fn date_key(date: &str) -> (u32, u32, u32) {
+    let mut parts = date.split(['/', '-']).map(|part| part.trim().parse().unwrap_or(0));
+    let (month, day, year) =
+        (parts.next().unwrap_or(0), parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    (year, month, day)
+}
+
+/// `a.b.c.d` → [a, b, c, d], missing parts 0.
+fn version_key(version: &str) -> [u32; 4] {
+    let mut key = [0; 4];
+    for (slot, part) in key.iter_mut().zip(version.split('.')) {
+        *slot = part.trim().parse().unwrap_or(0);
+    }
+    key
+}
+
+/// The version of the driver package at `package` (its directory, or the path of its
+/// [`DRIVER_INF`]): its INF's `DriverVer`. `None` when there is no such INF or it states none.
+/// Reads one small file: cheap enough for every look at the driver's settings.
+pub fn driver_package_version(package: &Path) -> Option<DriverVersion> {
+    let inf = if package.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("inf")) {
+        package.to_path_buf()
+    } else {
+        package.join(DRIVER_INF)
+    };
+    inf_driver_version(&inf_text(&std::fs::read(inf).ok()?))
+}
+
+/// An INF file's text: UTF-16 with a byte order mark, otherwise UTF-8 or ANSI (read as UTF-8,
+/// which keeps the ASCII that matters here).
+pub(crate) fn inf_text(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        let units: Vec<u16> =
+            rest.as_chunks::<2>().0.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes)).into_owned()
+}
+
+/// `DriverVer = 12/04/2026,1.0.0.0` (comments and spacing allowed) → its version and date.
+pub(crate) fn inf_driver_version(text: &str) -> Option<DriverVersion> {
+    text.lines().find_map(|line| {
+        let line = line.split(';').next().unwrap_or_default();
+        let (key, value) = line.split_once('=')?;
+        if !key.trim().eq_ignore_ascii_case("DriverVer") {
+            return None;
+        }
+        let (date, version) = value.split_once(',').unwrap_or((value, ""));
+        Some(DriverVersion { version: version.trim().to_string(), date: date.trim().to_string() })
+    })
 }
 
 /// A copy of the driver package in the driver store.
