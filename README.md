@@ -3,13 +3,6 @@
 A fully featured, fully customizable application for translating MIDI events to keyboard events
 (and mouse events, text, macros, …). Windows, macOS and Linux.
 
-It is built around two promises:
-
-- **The simple case is trivial.** Click **Add mapping**, press middle C on your controller, press
-  the Up arrow on your keyboard. Done.
-- **The weird case is possible.** *"CC 20 on channel 2 comes from a knob; when I turn it, send
-  Ctrl+Shift+O — but at most once every 500 ms."* That is one mapping with a rate limit.
-
 ![The mapping list (notes, knobs, an encoder, a pad with a light, a pitch wheel as a shuttle), with the editor open on a knob that sends Ctrl+Shift+O at most once per 500 ms](docs/screenshot.png)
 
 ## What it can do
